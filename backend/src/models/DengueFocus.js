@@ -1,6 +1,8 @@
 const { DataTypes, Model } = require('sequelize');
 const { sequelize } = require('../config/database');
 
+const RISK_LEVELS = ['baixo_risco', 'medio_risco', 'alto_risco'];
+
 class DengueFocus extends Model {
   static async getStatsByRisk() {
     return await this.findAll({
@@ -52,8 +54,14 @@ DengueFocus.init({
   },
   photoUrl: DataTypes.STRING,
   address: DataTypes.STRING,
+  neighborhood: DataTypes.STRING,
+  userId: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    field: 'user_id',
+  },
   riskLevel: {
-    type: DataTypes.ENUM('baixo_risco', 'medio_risco', 'alto_risco'),
+    type: DataTypes.ENUM(...RISK_LEVELS),
     allowNull: false
   },
   status: {
@@ -65,7 +73,5 @@ DengueFocus.init({
   modelName: 'DengueFocus'
 });
 
-const User = require('./User');
-DengueFocus.belongsTo(User, { foreignKey: 'userId' });
-
 module.exports = DengueFocus;
+module.exports.RISK_LEVELS = RISK_LEVELS;
