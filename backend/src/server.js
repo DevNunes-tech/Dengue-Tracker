@@ -1,41 +1,123 @@
-require('dotenv').config({ path: './.env' });
+require('dotenv').config();
 
 const app = require('./app');
 const { connectDB, sequelize } = require('./config/database');
 
-const PORT = process.env.PORT || 3000;
+// ============================================================
+// PORT
+// ============================================================
+const PORT = parseInt(process.env.PORT, 10) || 3000;
+if (Number.isNaN(PORT)) {
+  console.error('PORT inválido');
+  process.exit(1);
+}
+
+// ============================================================
+// SHUTDOWN
+// ============================================================
+let server;
+let shuttingDown = false;
+
+const gracefulShutdown = async (signal) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  console.log(`[shutdown] Recebido ${signal}. Encerrando...`);
+
+  // Timeout de segurança: se algo travar, força exit.
+  const forceTimeout = setTimeout(() => {
+    console.error('[shutdown] Timeout. Forçando exit.');
+    process.exit(1);
+  }, 15000);
+
+  // 1. Para de aceitar novos requests e espera os em andamento.
+  if (server) {
+    await new Promise((resolve) => {
+      server.close(() => {
+        console.log('[shutdown] Servidor HTTP fechado.');
+        resolve();
+      });
+    });
+  }
+
+  // 2. Fecha o banco.
+  try {
+    await sequelize.close();
+    console.log('[shutdown] Conexão com PostgreSQL fechada.');
+  } catch (err) {
+    console.error('[shutdown] Erro ao fechar DB:', err);
+  }
+
+  clearTimeout(forceTimeout);
+  process.exit(0);
+};
+
+// ============================================================
+// HANDLERS GLOBAIS (antes de startServer, pra não perder sinais)
+// ============================================================
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+  // TODO(ops): em prod, process.exit(1) — estado inconsistente.
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+  // TODO(ops): em prod, process.exit(1) — estado inconsistente.
+  gracefulShutdown('uncaughtException');
+});
+
+// ============================================================
+// START
+// ============================================================
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const startServer = async () => {
   try {
+    // TODO(ops): retry com backoff (Render pode demorar pra subir o DB).
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await connectDB();
+        break;
+      } catch (err) {
+        console.error(
+          `[startServer] Tentativa ${attempt}/${maxAttempts} falhou: ${err.message}`
+        );
+        if (attempt === maxAttempts) throw err;
+        await sleep(3000 * attempt);
+      }
+    }
 
-    await connectDB();
+    // TODO(db): EM PRODUÇÃO, NÃO USAR sync({ alter: true }).
+    // Isso pode dropar colunas, recriar índices e corromper dados.
+    // O correto é migrations (sequelize-cli) aplicadas ANTES do deploy.
+    if (process.env.NODE_ENV !== 'production') {
+      await sequelize.sync({ alter: true });
+      console.log('[dev] Modelos sincronizados (alter: true).');
+    } else {
+      console.log('[prod] Schema gerenciado por migrations (sync desabilitado).');
+    }
 
-    await sequelize.sync({ alter: true });
-    console.log('Modelos sincronizados com o PostgreSQL.');
-
-    app.listen(PORT, () => {
-      console.log(`Servidor rodando na porta ${PORT}`);
+    server = app.listen(PORT, () => {
+      console.log(
+        `[server] Rodando em http://localhost:${PORT} (env=${process.env.NODE_ENV || 'development'})`
+      );
     });
 
+    server.on('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(`[server] Porta ${PORT} já está em uso.`);
+        process.exit(1);
+      }
+      throw err;
+    });
   } catch (error) {
-    console.error('Erro ao inicializar servidor:', error);
+    console.error('[startServer] Erro fatal:', error);
     process.exit(1);
   }
 };
 
 startServer();
-
-const gracefulShutdown = async () => {
-  try {
-    console.log('\nEncerrando conexão com o banco de dados...');
-    await sequelize.close();
-    console.log('Conexão com PostgreSQL fechada.');
-    process.exit(0);
-  } catch (err) {
-    console.error('Erro ao fechar conexão:', err);
-    process.exit(1);
-  }
-};
-
-process.on('SIGTERM', gracefulShutdown);
-process.on('SIGINT', gracefulShutdown);
