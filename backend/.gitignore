@@ -14,6 +14,12 @@ dist-ssr
 *.local
 verify_users.js
 debug_users.js
+.neon
+tests
+!tests/
+tests/*
+!tests/authController.test.js
+!tests/socialAuthService.test.js
 
 # Editor directories and files
 .vscode/*

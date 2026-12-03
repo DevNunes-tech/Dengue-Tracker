@@ -39,6 +39,7 @@ Dengue-Tracker/
 │   │   ├── controllers/    # Lógica de Negócio (Auth, Focos, Usuários)
 │   │   ├── models/         # Modelagem do Banco de Dados
 │   │   └── services/       # Serviços (Envio de E-mail)
+│   └── scripts/            # Scripts administrativos do backend
 ├── frontend/               # Interface do Usuário
 │   ├── src/
 │   │   ├── components/     # Modais, Mapas e UI Dinâmica
@@ -68,6 +69,14 @@ Dengue-Tracker/
 
 ## ⚙️ Configuração do Ambiente
 
+Backend e frontend mantêm dependências isoladas, sem npm workspaces. Instale e
+execute cada aplicação a partir da própria pasta:
+
+```bash
+cd backend && npm install
+cd ../frontend && npm install
+```
+
 O projeto utiliza variáveis de ambiente para gerenciar diferentes contextos (Desenvolvimento/Produção).
 
 ### Variáveis Necessárias (Backend)
@@ -76,9 +85,57 @@ O projeto utiliza variáveis de ambiente para gerenciar diferentes contextos (De
 - `JWT_EXPIRES_IN`: Tempo de expiração do token (ex: `7d`).
 - `FRONTEND_URL`: URL da aplicação React no Vercel.
 - `EMAIL_USER` / `EMAIL_PASS`: Credenciais para notificações (Gmail App Password).
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: credenciais OAuth do Google.
+- `FACEBOOK_APP_ID` / `FACEBOOK_APP_SECRET`: credenciais da aplicação Meta.
 
 ### Variáveis Necessárias (Frontend)
 - `VITE_API_URL`: URL do backend hospedado no Render.
+- `VITE_GOOGLE_CLIENT_ID`: mesmo Client ID do Google configurado no backend.
+- `VITE_FACEBOOK_APP_ID`: mesmo App ID do Facebook configurado no backend.
+
+O Google precisa ter a origem do frontend autorizada nas credenciais OAuth. No
+Meta for Developers, habilite Facebook Login para Web e cadastre a URL do
+frontend como domínio/origem permitida.
+
+Antes do deploy, aplique a alteração de esquema para permitir contas sociais
+sem senha ou CPF:
+
+```sql
+ALTER TABLE "Users"
+  ALTER COLUMN "password" DROP NOT NULL,
+  ALTER COLUMN "cpf" DROP NOT NULL,
+  ADD COLUMN IF NOT EXISTS "provider" VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS "provider_id" VARCHAR(255);
+```
+
+### Neon (PostgreSQL)
+
+Atualize as variáveis do PostgreSQL no arquivo de ambiente do backend antes de
+iniciar a API:
+
+```bash
+cd backend
+neon env pull --file .env --service postgres
+npm start
+```
+
+Para compilar o frontend:
+
+```bash
+cd frontend
+npm run build
+```
+
+### Inicializar o banco de dados
+
+Com `backend/.env` apontando para o banco PostgreSQL correto, execute uma vez:
+
+```bash
+cd backend
+npm run db:init
+```
+
+O comando cria as tabelas ausentes sem alterar as já existentes. Confirme a `DATABASE_URL` antes de executá-lo; mudanças futuras no esquema devem ser aplicadas com migrations.
 
 ---
 
