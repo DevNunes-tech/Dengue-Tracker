@@ -1,108 +1,139 @@
 const { User } = require('../models');
-const { sendVerificationEmail } = require('../services/emailService');
+const { sendWelcomeEmail } = require('../services/emailService');
+
+const USER_PUBLIC_ATTRS = {
+  exclude: ['password', 'verificationToken', 'verificationTokenExpires'],
+};
+
+const isSelf = (req) => String(req.user.id) === String(req.params.id);
+
+// ============================================================
+// CREATE
+// ============================================================
 
 exports.createUser = async (req, res) => {
   try {
-    const existingUser = await User.findOne({
-      where: { email: req.body.email.trim().toLowerCase() }
-    });
+    const { name, email, password, cpf } = req.body;
 
-    if (existingUser) {
+    if (!name || !email || !password || !cpf) {
       return res.status(400).json({
         status: 'error',
-        message: 'Este email já está sendo utilizado'
+        message: 'Nome, email, senha e CPF são obrigatórios',
       });
     }
 
-    const formattedCPF = req.body.cpf.replace(/[^\d]/g, '');
-    const existingCPF = await User.scope('withCPF').findOne({
-      where: { cpf: formattedCPF }
-    });
+    const normalizedEmail = String(email).trim().toLowerCase();
 
+    const existingUser = await User.findOne({ where: { email: normalizedEmail } });
+    if (existingUser) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Este email já está sendo utilizado',
+      });
+    }
+
+    const formattedCPF = String(cpf).replace(/\D/g, '');
+    if (!User.validateCPF(formattedCPF)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'CPF inválido',
+      });
+    }
+
+    const existingCPF = await User.scope('withCPF').findOne({
+      where: { cpf: formattedCPF },
+    });
     if (existingCPF) {
       return res.status(400).json({
         status: 'error',
-        message: 'Este CPF já está cadastrado'
+        message: 'Este CPF já está cadastrado',
       });
     }
 
     const user = await User.create({
-      name: req.body.name,
-      email: req.body.email.trim().toLowerCase(),
-      password: req.body.password,
+      name: String(name).trim(),
+      email: normalizedEmail,
+      password,
       cpf: formattedCPF,
-      verified: true // Usuário já nasce verificado
+      verified: true,
     });
 
-    // Enviar email de boas-vindas (sem travar o cadastro se falhar)
-    sendVerificationEmail(user.email, user.name).catch(err =>
-      console.error('Erro ao enviar email de boas-vindas:', err)
+    sendWelcomeEmail(user.email, user.name).catch((err) =>
+      console.error('[userController.createUser] welcome email failed', { message: err.message })
     );
 
-    const userResponse = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      verified: user.verified,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt
-    };
-
-    res.status(201).json({
+    return res.status(201).json({
       status: 'success',
       message: 'Usuário criado com sucesso! Você já pode entrar na plataforma.',
-      data: userResponse
+      data: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        verified: user.verified,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+      },
     });
   } catch (error) {
-    console.error('Erro ao criar usuário:', error);
+    console.error('[userController.createUser]', error);
 
     if (error.name === 'SequelizeValidationError') {
-      const validationErrors = error.errors.map(err => err.message);
+      const first = error.errors?.[0]?.message;
       return res.status(400).json({
         status: 'error',
-        message: validationErrors[0] || 'Dados inválidos'
+        message: first || 'Dados inválidos',
       });
     }
 
     if (error.name === 'SequelizeUniqueConstraintError') {
-      const field = error.errors[0].path;
-      let message = 'Dados já existem no sistema';
-
-      if (field === 'email') {
-        message = 'Este email já está sendo utilizado';
-      } else if (field === 'cpf') {
-        message = 'Este CPF já está cadastrado';
-      }
-
-      return res.status(400).json({
-        status: 'error',
-        message: message
-      });
+      const field = error.errors?.[0]?.path;
+      const message =
+        field === 'email'
+          ? 'Este email já está sendo utilizado'
+          : field === 'cpf'
+          ? 'Este CPF já está cadastrado'
+          : 'Dados já existem no sistema';
+      return res.status(400).json({ status: 'error', message });
     }
 
-    res.status(500).json({
+    // FIX #9: não expor error.message.
+    return res.status(500).json({
       status: 'error',
-      message: `Erro interno do servidor: ${error.message}`
+      message: 'Erro interno do servidor',
     });
   }
 };
 
+// ============================================================
+// READ
+// ============================================================
+
 exports.getAllUsers = async (req, res) => {
   try {
-    const users = await User.findAll({
-      attributes: { exclude: ['password', 'verificationToken', 'verificationTokenExpires'] }
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const offset = (page - 1) * limit;
+
+    const { count, rows } = await User.findAndCountAll({
+      attributes: USER_PUBLIC_ATTRS,
+      limit,
+      offset,
+      order: [['createdAt', 'DESC']],
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       status: 'success',
-      results: users.length,
-      data: users
+      results: rows.length,
+      totalCount: count,
+      totalPages: Math.ceil(count / limit),
+      currentPage: page,
+      data: rows,
     });
   } catch (error) {
-    console.error('Erro ao buscar usuários:', error);
-    res.status(500).json({
+    console.error('[userController.getAllUsers]', error);
+    return res.status(500).json({
       status: 'error',
-      message: 'Erro interno do servidor'
+      message: 'Erro interno do servidor',
     });
   }
 };
@@ -110,155 +141,159 @@ exports.getAllUsers = async (req, res) => {
 exports.getUser = async (req, res) => {
   try {
     const user = await User.findByPk(req.params.id, {
-      attributes: { exclude: ['password', 'verificationToken', 'verificationTokenExpires'] }
+      attributes: USER_PUBLIC_ATTRS,
     });
 
     if (!user) {
       return res.status(404).json({
         status: 'error',
-        message: 'Usuário não encontrado'
+        message: 'Usuário não encontrado',
       });
     }
 
-    res.status(200).json({
-      status: 'success',
-      data: user
-    });
+    return res.status(200).json({ status: 'success', data: user });
   } catch (error) {
-    console.error('Erro ao buscar usuário:', error);
-    res.status(500).json({
+    console.error('[userController.getUser]', error);
+    return res.status(500).json({
       status: 'error',
-      message: 'Erro interno do servidor'
+      message: 'Erro interno do servidor',
     });
   }
 };
 
+// ============================================================
+// UPDATE — perfil
+// ============================================================
+
 exports.updateUser = async (req, res) => {
   try {
-    if (req.user.id !== req.params.id) {
+    if (!isSelf(req)) {
       return res.status(403).json({
         status: 'error',
-        message: 'Você só pode atualizar seu próprio perfil'
+        message: 'Você só pode atualizar seu próprio perfil',
+      });
+    }
+
+    const user = await User.findByPk(req.params.id);
+    if (!user) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'Usuário não encontrado',
       });
     }
 
     const { name, email } = req.body;
     const updateData = {};
 
-    if (name) updateData.name = name;
-    if (email) {
-      const existingUser = await User.findOne({
-        where: {
-          email: email.trim().toLowerCase(),
-          id: { [Op.ne]: req.user.id }
-        }
-      });
+    if (name) updateData.name = String(name).trim();
 
-      if (existingUser) {
+    if (email) {
+      const normalizedEmail = String(email).trim().toLowerCase();
+      const existing = await User.findOne({
+        where: { email: normalizedEmail, id: { [Op.ne]: user.id } },
+      });
+      if (existing) {
         return res.status(400).json({
           status: 'error',
-          message: 'Este email já está sendo utilizado'
+          message: 'Este email já está sendo utilizado',
         });
       }
-
-      updateData.email = email;
+      updateData.email = normalizedEmail;
     }
 
-    const [updatedRows] = await User.update(updateData, {
-      where: { id: req.params.id },
-      returning: true
-    });
-
-    if (updatedRows === 0) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Usuário não encontrado'
-      });
+    // FIX #2: usar instância .update() (dispara hooks e evita returning bug).
+    if (Object.keys(updateData).length > 0) {
+      await user.update(updateData);
     }
 
-    const updatedUser = await User.findByPk(req.params.id, {
-      attributes: { exclude: ['password', 'verificationToken', 'verificationTokenExpires'] }
+    const updatedUser = await User.findByPk(user.id, {
+      attributes: USER_PUBLIC_ATTRS,
     });
 
-    res.status(200).json({
-      status: 'success',
-      data: updatedUser
-    });
+    return res.status(200).json({ status: 'success', data: updatedUser });
   } catch (error) {
-    console.error('Erro ao atualizar usuário:', error);
+    console.error('[userController.updateUser]', error);
 
     if (error.name === 'SequelizeValidationError') {
-      const validationErrors = error.errors.map(err => err.message);
+      const first = error.errors?.[0]?.message;
       return res.status(400).json({
         status: 'error',
-        message: validationErrors[0] || 'Dados inválidos'
+        message: first || 'Dados inválidos',
       });
     }
 
-    res.status(500).json({
+    return res.status(500).json({
       status: 'error',
-      message: 'Erro interno do servidor'
+      message: 'Erro interno do servidor',
     });
   }
 };
 
+// ============================================================
+// UPDATE — senha
+// ============================================================
+
 exports.updatePassword = async (req, res) => {
   try {
-    if (req.user.id !== req.params.id) {
+    // FIX #12: comparação string vs string.
+    if (!isSelf(req)) {
       return res.status(403).json({
         status: 'error',
-        message: 'Você só pode atualizar sua própria senha'
-      });
-    }
-
-    const user = await User.scope('withPassword').findByPk(req.params.id);
-
-    if (!user) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Usuário não encontrado'
+        message: 'Você só pode atualizar sua própria senha',
       });
     }
 
     const { currentPassword, newPassword } = req.body;
-
     if (!currentPassword || !newPassword) {
       return res.status(400).json({
         status: 'error',
-        message: 'Por favor, forneça a senha atual e a nova senha'
+        message: 'Por favor, forneça a senha atual e a nova senha',
       });
     }
 
-    const isPasswordValid = await user.matchPassword(currentPassword);
-    if (!isPasswordValid) {
+    const user = await User.scope('withPassword').findByPk(req.params.id);
+    if (!user) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'Usuário não encontrado',
+      });
+    }
+
+    const valid = await user.matchPassword(currentPassword);
+    if (!valid) {
       return res.status(401).json({
         status: 'error',
-        message: 'Senha atual incorreta'
+        message: 'Senha atual incorreta',
       });
     }
 
     user.password = newPassword;
     await user.save();
 
-    res.status(200).json({
+    return res.status(200).json({
       status: 'success',
-      message: 'Senha atualizada com sucesso'
+      message: 'Senha atualizada com sucesso',
     });
   } catch (error) {
-    console.error('Erro ao atualizar senha:', error);
-    res.status(500).json({
+    console.error('[userController.updatePassword]', error);
+    return res.status(500).json({
       status: 'error',
-      message: 'Erro interno do servidor'
+      message: 'Erro interno do servidor',
     });
   }
 };
 
+// ============================================================
+// DELETE
+// ============================================================
+
 exports.deleteUser = async (req, res) => {
   try {
-    if (req.user.id !== req.params.id) {
+    // FIX #12: comparação string vs string.
+    if (!isSelf(req)) {
       return res.status(403).json({
         status: 'error',
-        message: 'Você só pode excluir seu próprio perfil'
+        message: 'Você só pode excluir seu próprio perfil',
       });
     }
 
@@ -267,19 +302,17 @@ exports.deleteUser = async (req, res) => {
     if (!result.success) {
       return res.status(404).json({
         status: 'error',
-        message: result.message
+        message: result.message,
       });
     }
 
-    res.status(204).json({
-      status: 'success',
-      data: null
-    });
+    // FIX #8: 204 não tem body.
+    return res.status(204).send();
   } catch (error) {
-    console.error('Erro ao excluir usuário:', error);
-    res.status(500).json({
+    console.error('[userController.deleteUser]', error);
+    return res.status(500).json({
       status: 'error',
-      message: 'Erro interno do servidor'
+      message: 'Erro interno do servidor',
     });
   }
 };
