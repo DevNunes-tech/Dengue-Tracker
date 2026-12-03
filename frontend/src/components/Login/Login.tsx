@@ -1,15 +1,71 @@
 
 import type React from "react"
-import { useState, type FormEvent, useEffect } from "react"
+import { useState, type FormEvent, useEffect, useRef } from "react"
 import { Shield, MapPin, Users, Eye, EyeOff } from "../Icons/Icons"
-import { LoginResponse } from "../../types/types"
+import type { User } from "../../types/types"
 import { useAuth } from "../../context/AuthContext"
 import { API_URL } from "../../config/api"
 import "./Login.css"
 
+interface GoogleTokenResponse {
+  access_token?: string
+  error?: string
+}
+
+interface GoogleTokenClient {
+  requestAccessToken: (options?: { prompt?: string }) => void
+}
+
+interface FacebookLoginResponse {
+  authResponse?: {
+    accessToken: string
+  }
+}
+
+interface SocialAuthResponse {
+  status?: string
+  message?: string
+  token?: string
+  data?: {
+    user?: User
+  }
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        oauth2: {
+          initTokenClient: (options: {
+            client_id: string
+            scope: string
+            callback: (response: GoogleTokenResponse) => void
+          }) => GoogleTokenClient
+        }
+      }
+    }
+    FB?: {
+      init: (options: {
+        appId: string
+        cookie: boolean
+        xfbml: boolean
+        version: string
+      }) => void
+      login: (
+        callback: (response: FacebookLoginResponse) => void,
+        options: { scope: string }
+      ) => void
+    }
+    fbAsyncInit?: () => void
+  }
+}
+
 const Login: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [isSocialLoading, setIsSocialLoading] = useState(false)
+  const [isGoogleSdkReady, setIsGoogleSdkReady] = useState(false)
+  const [isFacebookSdkReady, setIsFacebookSdkReady] = useState(false)
   const [isResendingEmail, setIsResendingEmail] = useState(false)
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -26,8 +82,158 @@ const Login: React.FC = () => {
   const [mosquitoPosition, setMosquitoPosition] = useState({ x: 50, y: 50 })
   const [mosquitoVisible, setMosquitoVisible] = useState(true)
   const [mosquitoSpeed, setMosquitoSpeed] = useState(1)
+  const initializedFacebookAppId = useRef<string | null>(null)
 
   const { login: authLogin, isAuthenticated } = useAuth()
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
+  const facebookAppId = import.meta.env.VITE_FACEBOOK_APP_ID
+
+  const handleSocialToken = async (provider: "google" | "facebook", token: string) => {
+    setIsSocialLoading(true)
+    setError("")
+    setSuccess("")
+
+    try {
+      const response = await fetch(`${API_URL}/auth/${provider}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      })
+      const data = (await response.json()) as SocialAuthResponse
+
+      if (response.ok && data.status === "success" && data.token && data.data?.user) {
+        authLogin(data.token, data.data.user)
+      } else {
+        setError(data.message || `Não foi possível entrar com ${provider}.`)
+      }
+    } catch (error) {
+      console.error(`Erro no login com ${provider}:`, error)
+      setError("Erro de conexão ao validar o login social. Tente novamente.")
+    } finally {
+      setIsSocialLoading(false)
+    }
+  }
+
+  const handleGoogleLogin = () => {
+    setError("")
+    if (!googleClientId) {
+      setError("Login Google não configurado. Defina VITE_GOOGLE_CLIENT_ID no frontend.")
+      return
+    }
+    if (!isGoogleSdkReady || !window.google?.accounts.oauth2) {
+      setError("O serviço de login Google ainda não está disponível. Tente novamente.")
+      return
+    }
+
+    setIsSocialLoading(true)
+    try {
+      const tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: googleClientId,
+        scope: "openid email profile",
+        callback: (response) => {
+          if (response.error || !response.access_token) {
+            setIsSocialLoading(false)
+            setError("Não foi possível autenticar com Google. Tente novamente.")
+            return
+          }
+          void handleSocialToken("google", response.access_token)
+        },
+      })
+      tokenClient.requestAccessToken({ prompt: "select_account" })
+    } catch (error) {
+      console.error("Erro ao iniciar login com Google:", error)
+      setIsSocialLoading(false)
+      setError("Não foi possível iniciar o login com Google.")
+    }
+  }
+
+  const handleFacebookLogin = () => {
+    setError("")
+    if (!facebookAppId) {
+      setError("Login Facebook não configurado. Defina VITE_FACEBOOK_APP_ID no frontend.")
+      return
+    }
+    if (!isFacebookSdkReady || !window.FB) {
+      setError("O serviço de login Facebook ainda não está disponível. Tente novamente.")
+      return
+    }
+
+    setIsSocialLoading(true)
+    try {
+      window.FB.login(
+        (response) => {
+          const accessToken = response.authResponse?.accessToken
+          if (!accessToken) {
+            setIsSocialLoading(false)
+            setError("O login com Facebook foi cancelado ou não foi autorizado.")
+            return
+          }
+          void handleSocialToken("facebook", accessToken)
+        },
+        { scope: "email,public_profile" }
+      )
+    } catch (error) {
+      console.error("Erro ao iniciar login com Facebook:", error)
+      setIsSocialLoading(false)
+      setError("Não foi possível iniciar o login com Facebook.")
+    }
+  }
+
+  useEffect(() => {
+    const googleScript = document.getElementById("google-identity-services")
+    const updateGoogleReady = () => {
+      setIsGoogleSdkReady(Boolean(window.google?.accounts.oauth2))
+    }
+
+    updateGoogleReady()
+    googleScript?.addEventListener("load", updateGoogleReady)
+    return () => googleScript?.removeEventListener("load", updateGoogleReady)
+  }, [])
+
+  useEffect(() => {
+    if (!facebookAppId) return
+
+    const initializeFacebook = () => {
+      if (!window.FB) return
+      if (initializedFacebookAppId.current === facebookAppId) {
+        setIsFacebookSdkReady(true)
+        return
+      }
+      window.FB.init({
+        appId: facebookAppId,
+        cookie: false,
+        xfbml: false,
+        version: "v24.0",
+      })
+      initializedFacebookAppId.current = facebookAppId
+      setIsFacebookSdkReady(true)
+    }
+
+    window.fbAsyncInit = initializeFacebook
+    if (window.FB) {
+      initializeFacebook()
+      return () => {
+        if (window.fbAsyncInit === initializeFacebook) {
+          window.fbAsyncInit = undefined
+        }
+      }
+    }
+
+    if (!document.getElementById("facebook-jssdk")) {
+      const script = document.createElement("script")
+      script.id = "facebook-jssdk"
+      script.src = "https://connect.facebook.net/en_US/sdk.js"
+      script.async = true
+      script.defer = true
+      document.body.appendChild(script)
+    }
+
+    return () => {
+      if (window.fbAsyncInit === initializeFacebook) {
+        window.fbAsyncInit = undefined
+      }
+    }
+  }, [facebookAppId])
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -430,6 +636,32 @@ const Login: React.FC = () => {
                 </div>
 
                 <div className="card-content">
+                  {!isRegisterMode && !isForgotPasswordMode && !isResetCodeMode && (
+                    <>
+                      <div className="social-login-actions">
+                        <button
+                          type="button"
+                          className="social-login-button google-login-button"
+                          onClick={handleGoogleLogin}
+                          disabled={isLoading || isSocialLoading}
+                        >
+                          {isSocialLoading ? "Conectando..." : "Entrar com Google"}
+                        </button>
+                        <button
+                          type="button"
+                          className="social-login-button facebook-login-button"
+                          onClick={handleFacebookLogin}
+                          disabled={isLoading || isSocialLoading}
+                        >
+                          {isSocialLoading ? "Conectando..." : "Entrar com Facebook"}
+                        </button>
+                      </div>
+                      <div className="divider">
+                        <span className="divider-text">Ou entre com email e senha</span>
+                      </div>
+                    </>
+                  )}
+
                   <form onSubmit={handleSubmit} className={`login-form ${isTransitioning ? 'form-transitioning' : 'fade-in'}`}>
                     {error && (
                       <div className="error-message message-slide-in" style={{
@@ -588,7 +820,7 @@ const Login: React.FC = () => {
 
                     <button
                       type="submit"
-                      disabled={isLoading}
+                      disabled={isLoading || isSocialLoading}
                       className={`submit-button ${isTransitioning ? 'button-exit' : 'button-enter'}`}
                       style={{ animationDelay: isRegisterMode ? '0.4s' : '0.2s' }}
                     >
@@ -608,10 +840,6 @@ const Login: React.FC = () => {
 
                   {!isForgotPasswordMode && !isResetCodeMode && (
                     <>
-                      <div className={`divider ${isTransitioning ? 'divider-exit' : 'fade-in'}`} style={{ animationDelay: '0.3s' }}>
-                        <span className="divider-text">Ou</span>
-                      </div>
-
                       <div className={`signup-container ${isTransitioning ? 'signup-exit' : 'fade-in'}`} style={{ animationDelay: '0.4s' }}>
                         <p className="signup-text">
                           {isRegisterMode ? "Já tem uma conta? " : "Não tem uma conta? "}

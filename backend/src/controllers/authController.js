@@ -1,17 +1,60 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-require('dotenv').config();
+const { Op } = require('sequelize');
 const { User, PasswordReset } = require('../models');
 const jwtConfig = require('../config/jwt');
-const { sendVerificationEmail, sendPasswordResetCode, sendNewPasswordEmail } = require('../services/emailService');
-const { Op } = require('sequelize');
+const {
+  sendVerificationEmail,
+  sendPasswordResetCode,
+  sendNewPasswordEmail,
+} = require('../services/emailService');
+const {
+  SocialAuthError,
+  authenticateGoogleToken,
+  authenticateFacebookToken,
+} = require('../services/socialAuthService');
 
-const FRONTEND_URL = process.env.FRONTEND_URL;
+const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
+
+// ============================================================
+// HELPERS
+// ============================================================
 
 const generateToken = (id) => {
   return jwt.sign({ id }, jwtConfig.secret, {
-    expiresIn: jwtConfig.expiresIn
+    expiresIn: jwtConfig.expiresIn,
+    algorithm: 'HS256',
   });
 };
+
+const serializeUser = (user) => user.toJSON();
+
+/**
+ * Gera código numérico de 6 dígitos criptograficamente seguro.
+ * Substitui Math.random() (previsível).
+ */
+const generateResetCode = () => {
+  return crypto.randomInt(100000, 1000000).toString();
+};
+
+/**
+ * Gera senha temporária criptograficamente segura.
+ * Substitui Math.random() (previsível).
+ */
+const generateRandomPassword = (length = 12) => {
+  const charset =
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()';
+  let password = '';
+  const bytes = crypto.randomBytes(length);
+  for (let i = 0; i < length; i++) {
+    password += charset[bytes[i] % charset.length];
+  }
+  return password;
+};
+
+// ============================================================
+// LOGIN
+// ============================================================
 
 exports.login = async (req, res) => {
   try {
@@ -20,49 +63,90 @@ exports.login = async (req, res) => {
     if (!email || !password) {
       return res.status(400).json({
         status: 'error',
-        message: 'Por favor, forneça email e senha'
+        message: 'Por favor, forneça email e senha',
       });
     }
-    const user = await User.findOne({
-      where: { email }
-    });
+
+    const user = await User.findOne({ where: { email } });
 
     if (!user || !(await user.matchPassword(password))) {
       return res.status(401).json({
         status: 'error',
-        message: 'Email ou senha incorretos'
+        message: 'Email ou senha incorretos',
       });
     }
 
-    /* 
-    Omitindo a verificação de e-mail para facilitar o acesso
-    if (!user.verified) {
-      return res.status(403).json({
-        status: 'error',
-        message: 'Por favor, verifique seu email antes de fazer login'
-      });
-    }
-    */
+    // TODO(produto): reativar verificação de e-mail em produção.
+    // Atualmente comentado para facilitar testes/desenvolvimento.
+    // if (!user.verified) {
+    //   return res.status(403).json({
+    //     status: 'error',
+    //     message: 'Por favor, verifique seu email antes de fazer login',
+    //   });
+    // }
 
     const token = generateToken(user.id);
 
-    const userResponse = user.get({ plain: true });
-    delete userResponse.password;
-
-    res.status(200).json({
+    return res.status(200).json({
       status: 'success',
       token,
       data: {
-        user: userResponse
-      }
+        user: serializeUser(user),
+      },
     });
   } catch (error) {
-    res.status(500).json({
+    console.error('[authController.login]', error);
+    return res.status(500).json({
       status: 'error',
-      message: error.message
+      message: 'Erro interno. Tente novamente mais tarde',
     });
   }
 };
+
+const authenticateSocialUser = async (req, res, provider) => {
+  const accessToken = req.body?.token;
+  if (typeof accessToken !== 'string' || !accessToken.trim() || accessToken.length > 8192) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'Token social inválido ou ausente',
+    });
+  }
+
+  try {
+    const authenticate =
+      provider === 'google' ? authenticateGoogleToken : authenticateFacebookToken;
+    const user = await authenticate(accessToken.trim());
+    const token = generateToken(user.id);
+
+    return res.status(200).json({
+      status: 'success',
+      token,
+      data: {
+        user: serializeUser(user),
+      },
+    });
+  } catch (error) {
+    if (error instanceof SocialAuthError) {
+      return res.status(error.statusCode).json({
+        status: 'error',
+        message: error.message,
+      });
+    }
+
+    console.error(`[authController.${provider}Auth]`, error);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Erro interno. Tente novamente mais tarde',
+    });
+  }
+};
+
+exports.googleAuth = (req, res) => authenticateSocialUser(req, res, 'google');
+exports.facebookAuth = (req, res) => authenticateSocialUser(req, res, 'facebook');
+
+// ============================================================
+// MIDDLEWARE: PROTECT (autenticação)
+// ============================================================
 
 exports.protect = async (req, res, next) => {
   try {
@@ -70,7 +154,7 @@ exports.protect = async (req, res, next) => {
 
     if (
       req.headers.authorization &&
-      req.headers.authorization.startsWith('Bearer')
+      req.headers.authorization.startsWith('Bearer ')
     ) {
       token = req.headers.authorization.split(' ')[1];
     }
@@ -78,59 +162,80 @@ exports.protect = async (req, res, next) => {
     if (!token) {
       return res.status(401).json({
         status: 'error',
-        message: 'Você não está autenticado. Por favor, faça login'
+        message: 'Você não está autenticado. Por favor, faça login',
       });
     }
 
-    const decoded = jwt.verify(token, jwtConfig.secret);
+    // Fixa algoritmo para evitar confusão de algoritmo no futuro.
+    const decoded = jwt.verify(token, jwtConfig.secret, {
+      algorithms: ['HS256'],
+    });
+
+    if (!decoded || !decoded.id) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Token inválido. Por favor, faça login novamente',
+      });
+    }
 
     const currentUser = await User.findByPk(decoded.id);
     if (!currentUser) {
       return res.status(401).json({
         status: 'error',
-        message: 'O usuário associado a este token não existe mais'
+        message: 'O usuário associado a este token não existe mais',
       });
     }
 
     req.user = currentUser;
-    next();
+    return next();
   } catch (error) {
     if (error.name === 'JsonWebTokenError') {
       return res.status(401).json({
         status: 'error',
-        message: 'Token inválido. Por favor, faça login novamente'
+        message: 'Token inválido. Por favor, faça login novamente',
       });
-    } else if (error.name === 'TokenExpiredError') {
+    }
+    if (error.name === 'TokenExpiredError') {
       return res.status(401).json({
         status: 'error',
-        message: 'Seu token expirou. Por favor, faça login novamente'
+        message: 'Seu token expirou. Por favor, faça login novamente',
       });
     }
 
-    res.status(500).json({
+    console.error('[authController.protect]', error);
+    return res.status(500).json({
       status: 'error',
-      message: error.message
+      message: 'Erro interno. Tente novamente mais tarde',
     });
   }
 };
+
+// ============================================================
+// VERIFICAÇÃO DE E-MAIL
+// ============================================================
 
 exports.verifyEmail = async (req, res) => {
   try {
     const { token } = req.params;
 
+    if (!token) {
+      // TODO(contrato): padronizar tudo como redirect ou tudo como JSON.
+      // Hoje: sucesso redireciona, erro devolve JSON. Ver app.js/frontend.
+      return res.redirect(`${FRONTEND_URL}/?verified=false`);
+    }
+
+    // FIX CRÍTICO: agora compara o token da URL com o do banco.
+    // Antes, o token recebido era ignorado — qualquer token válido de
+    // qualquer usuário verificava a primeira conta encontrada.
     const user = await User.findOne({
       where: {
-        verificationTokenExpires: {
-          [Op.gt]: new Date()
-        }
-      }
+        verificationToken: token,
+        verificationTokenExpires: { [Op.gt]: new Date() },
+      },
     });
 
     if (!user) {
-      return res.status(400).json({
-        status: 'error',
-        message: 'Token de verificação inválido ou expirado'
-      });
+      return res.redirect(`${FRONTEND_URL}/?verified=false`);
     }
 
     user.verified = true;
@@ -138,15 +243,16 @@ exports.verifyEmail = async (req, res) => {
     user.verificationTokenExpires = null;
     await user.save();
 
-    res.redirect(`${FRONTEND_URL}/?verified=true`);
-
+    return res.redirect(`${FRONTEND_URL}/?verified=true`);
   } catch (error) {
-    res.status(500).json({
-      status: 'error',
-      message: error.message
-    });
+    console.error('[authController.verifyEmail]', error);
+    return res.redirect(`${FRONTEND_URL}/?verified=false`);
   }
 };
+
+// ============================================================
+// REENVIO DE VERIFICAÇÃO
+// ============================================================
 
 exports.resendVerificationEmail = async (req, res) => {
   try {
@@ -155,23 +261,19 @@ exports.resendVerificationEmail = async (req, res) => {
     if (!email) {
       return res.status(400).json({
         status: 'error',
-        message: 'Por favor, forneça um email'
+        message: 'Por favor, forneça um email',
       });
     }
 
     const user = await User.findOne({ where: { email } });
 
-    if (!user) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Usuário não encontrado'
-      });
-    }
-
-    if (user.verified) {
-      return res.status(400).json({
-        status: 'error',
-        message: 'Este email já foi verificado'
+    // FIX: não revela se o e-mail existe ou não (anti-enumeração).
+    // Retorna a mesma mensagem para existente/não existente/não verificado.
+    if (!user || user.verified) {
+      return res.status(200).json({
+        status: 'success',
+        message:
+          'Se o email estiver cadastrado e não verificado, enviaremos um novo link',
       });
     }
 
@@ -180,34 +282,23 @@ exports.resendVerificationEmail = async (req, res) => {
 
     await sendVerificationEmail(user.email, user.name, verificationToken);
 
-    res.status(200).json({
+    return res.status(200).json({
       status: 'success',
-      message: 'Email de verificação reenviado com sucesso'
+      message:
+        'Se o email estiver cadastrado e não verificado, enviaremos um novo link',
     });
   } catch (error) {
-    res.status(500).json({
+    console.error('[authController.resendVerificationEmail]', error);
+    return res.status(500).json({
       status: 'error',
-      message: error.message
+      message: 'Erro interno. Tente novamente mais tarde',
     });
   }
 };
 
-const generateResetCode = () => {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-};
-
-const generateRandomPassword = () => {
-  const length = 10;
-  const charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()';
-  let password = '';
-
-  for (let i = 0; i < length; i++) {
-    const randomIndex = Math.floor(Math.random() * charset.length);
-    password += charset[randomIndex];
-  }
-
-  return password;
-};
+// ============================================================
+// ESQUECI A SENHA
+// ============================================================
 
 exports.forgotPassword = async (req, res) => {
   try {
@@ -216,56 +307,56 @@ exports.forgotPassword = async (req, res) => {
     if (!email) {
       return res.status(400).json({
         status: 'error',
-        message: 'Por favor, forneça um email'
+        message: 'Por favor, forneça um email',
       });
     }
 
     const user = await User.findOne({ where: { email } });
-    if (!user) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Não existe uma conta com este email'
-      });
-    }
 
-    if (!user.verified) {
-      return res.status(403).json({
-        status: 'error',
-        message: 'Sua conta ainda não foi verificada. Por favor, verifique seu email antes de redefinir sua senha'
+    // FIX: anti-enumeração — mesma resposta para existente/não existente.
+    // A conta precisa estar verificada para resetar senha; se não estiver,
+    // também devolvemos a mesma mensagem.
+    if (!user || !user.verified) {
+      return res.status(200).json({
+        status: 'success',
+        message:
+          'Se o email estiver cadastrado e verificado, enviaremos um código de recuperação',
       });
     }
 
     const resetCode = generateResetCode();
 
+    // Invalida códigos anteriores não usados antes de criar novo.
     await PasswordReset.update(
       { used: true },
-      {
-        where: {
-          userId: user.id,
-          used: false
-        }
-      }
+      { where: { userId: user.id, used: false } }
     );
 
     await PasswordReset.create({
       userId: user.id,
       token: resetCode,
-      expiresAt: new Date(Date.now() + 30 * 60 * 1000)
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 min
     });
 
     await sendPasswordResetCode(user.email, user.name, resetCode);
 
-    res.status(200).json({
+    return res.status(200).json({
       status: 'success',
-      message: 'Código de recuperação de senha enviado com sucesso para seu email'
+      message:
+        'Se o email estiver cadastrado e verificado, enviaremos um código de recuperação',
     });
   } catch (error) {
-    res.status(500).json({
+    console.error('[authController.forgotPassword]', error);
+    return res.status(500).json({
       status: 'error',
-      message: error.message
+      message: 'Erro interno. Tente novamente mais tarde',
     });
   }
 };
+
+// ============================================================
+// RESET DE SENHA
+// ============================================================
 
 exports.resetPassword = async (req, res) => {
   try {
@@ -274,15 +365,16 @@ exports.resetPassword = async (req, res) => {
     if (!email || !resetCode) {
       return res.status(400).json({
         status: 'error',
-        message: 'Por favor, forneça email e código de recuperação'
+        message: 'Por favor, forneça email e código de recuperação',
       });
     }
 
     const user = await User.findOne({ where: { email } });
     if (!user) {
-      return res.status(404).json({
+      // Mantém genérico para não vazar existência de conta.
+      return res.status(400).json({
         status: 'error',
-        message: 'Não existe uma conta com este email'
+        message: 'Código de recuperação inválido ou expirado',
       });
     }
 
@@ -291,36 +383,63 @@ exports.resetPassword = async (req, res) => {
         userId: user.id,
         token: resetCode,
         used: false,
-        expiresAt: { [Op.gt]: new Date() }
+        expiresAt: { [Op.gt]: new Date() },
       },
-      order: [['createdAt', 'DESC']]
+      order: [['createdAt', 'DESC']],
     });
 
     if (!passwordReset) {
       return res.status(400).json({
         status: 'error',
-        message: 'Código de recuperação inválido ou expirado'
+        message: 'Código de recuperação inválido ou expirado',
       });
     }
 
     const newPassword = generateRandomPassword();
+    const { sequelize } = require('../config/database');
+    const consumed = await sequelize.transaction(async (transaction) => {
+      const lockedReset = await PasswordReset.findByPk(passwordReset.id, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
 
-    user.password = newPassword;
-    await user.save();
+      if (!lockedReset || !lockedReset.isValid()) return false;
 
-    passwordReset.used = true;
-    await passwordReset.save();
+      const [affectedRows] = await PasswordReset.update(
+        { used: true },
+        { where: { id: lockedReset.id, used: false }, transaction }
+      );
+      if (affectedRows !== 1) return false;
+
+      await PasswordReset.update(
+        { used: true },
+        { where: { userId: user.id, used: false }, transaction }
+      );
+
+      user.password = newPassword;
+      await user.save({ transaction });
+      return true;
+    });
+
+    if (!consumed) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Código de recuperação inválido ou expirado',
+      });
+    }
 
     await sendNewPasswordEmail(user.email, user.name, newPassword);
 
-    res.status(200).json({
+    return res.status(200).json({
       status: 'success',
-      message: 'Senha redefinida com sucesso. Verifique seu email para a nova senha'
+      message:
+        'Senha redefinida com sucesso. Verifique seu email para a nova senha',
     });
   } catch (error) {
-    res.status(500).json({
+    console.error('[authController.resetPassword]', error);
+    return res.status(500).json({
       status: 'error',
-      message: error.message
+      message: 'Erro interno. Tente novamente mais tarde',
     });
   }
 };
