@@ -1,6 +1,7 @@
 
 import type React from "react"
 import { useState, type FormEvent, useEffect, useRef } from "react"
+import { Link } from "react-router-dom"
 import { Shield, MapPin, Users, Eye, EyeOff } from "../Icons/Icons"
 import type { User } from "../../types/types"
 import { useAuth } from "../../context/AuthContext"
@@ -627,7 +628,7 @@ const Login: React.FC = () => {
                 <div className="card-header">
                   <div className="logo-container">
                     <div className="logo">
-                      <Shield className="logo-icon" />
+                      <img src="/logo.svg" alt="Logo do Dengue Tracker" className="logo-image" />
                     </div>
                     <div className="logo-glow"></div>
                   </div>
@@ -883,6 +884,12 @@ const Login: React.FC = () => {
                       </p>
                     </div>
                   )}
+
+                  <p className="legal-links">
+                    Ao continuar, você concorda com os{" "}
+                    <Link to="/termos">Termos de Uso</Link> e a{" "}
+                    <Link to="/privacidade">Política de Privacidade</Link>.
+                  </p>
                 </div>
               </div>
             </div>
