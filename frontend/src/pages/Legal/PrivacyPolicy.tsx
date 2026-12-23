@@ -73,7 +73,7 @@ function PrivacyPolicy() {
           Para funcionar, o Dengue Tracker usa serviços de infraestrutura que
           processam dados em nosso nome: hospedagem do site (Vercel),
           hospedagem da API (Render), banco de dados (Neon/PostgreSQL),
-          armazenamento de fotos (AWS S3) e envio de e-mail (Gmail). Os focos
+          armazenamento de fotos (Cloudinary) e envio de e-mail (Gmail). Os focos
           reportados (localização, descrição e foto) são visíveis para os
           demais usuários cadastrados, pois essa é a finalidade colaborativa
           da plataforma.

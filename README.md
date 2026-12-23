@@ -59,7 +59,7 @@ npm workspaces), o que permite deploy, escala e manutenção independentes.
 | Frontend (produção) | https://dengue-tracker.vercel.app | Vercel |
 | API (produção) | https://dengue-tracker-backend.onrender.com | Render |
 | Banco de dados | PostgreSQL gerenciado | Neon |
-| Fotos dos focos | Object storage | AWS S3 |
+| Fotos dos focos | Armazenamento de imagens | Cloudinary |
 
 > ⚠️ O backend roda no plano gratuito do Render, que hiberna após
 > inatividade: a primeira requisição pode levar ~50s para responder.
@@ -71,7 +71,7 @@ npm workspaces), o que permite deploy, escala e manutenção independentes.
 - **Mapa interativo** de focos com Leaflet, em tempo real.
 - **Reporte georreferenciado**: latitude/longitude, endereço, bairro,
   descrição e nível de risco (`low` · `medium` · `high`).
-- **Upload de foto** do foco para o AWS S3, com validação de tipo/tamanho.
+- **Upload de foto** do foco para o Cloudinary, com validação de tipo/tamanho.
 - **Ciclo de vida do foco**: criar, editar, atualizar risco, marcar como
   resolvido e excluir (somente o dono).
 - **Busca por proximidade** (`/nearby`) e **estatísticas** agregadas
@@ -102,12 +102,12 @@ flowchart LR
     end
 
     DB[("PostgreSQL<br/>(Neon)<br/>via Sequelize")]
-    S3[("AWS S3<br/>fotos dos focos")]
+    CLD[("Cloudinary<br/>fotos dos focos")]
     SMTP["SMTP Gmail<br/>e-mails transacionais"]
 
     FE -- "HTTPS / JSON<br/>Authorization: Bearer" --> API
     API --> DB
-    API --> S3
+    API --> CLD
     API --> SMTP
 ```
 
@@ -136,7 +136,7 @@ flowchart LR
 | --- | --- |
 | **Frontend** | React 19 · TypeScript · Vite · React Router 7 · Leaflet / React Leaflet · Lucide |
 | **Backend** | Node.js · Express 5 · Sequelize 6 · JWT · bcryptjs · express-validator · express-rate-limit · Helmet · Multer · Nodemailer |
-| **Dados** | PostgreSQL (Neon) · AWS S3 (fotos) |
+| **Dados** | PostgreSQL (Neon) · Cloudinary (fotos) |
 | **Infra** | Vercel (frontend) · Render via Blueprint `render.yaml` (backend) |
 | **Qualidade** | Jest (testes do backend) · ESLint (frontend) · TypeScript strict no build |
 
@@ -154,12 +154,12 @@ Dengue-Tracker/
 │   ├── src/
 │   │   ├── app.js               # montagem do Express (CORS, helmet, rotas)
 │   │   ├── server.js            # bootstrap: conexão, retry e shutdown gracioso
-│   │   ├── config/              # banco, JWT, e-mail, S3, passport
+│   │   ├── config/              # banco, JWT, e-mail, passport
 │   │   ├── controllers/         # auth, usuários, focos de dengue
 │   │   ├── middlewares/         # validação, rate-limit, upload, erros
 │   │   ├── models/              # User, DengueFocus, PasswordReset
 │   │   ├── routes/v1/           # rotas versionadas da API
-│   │   ├── services/            # e-mail, login social, S3
+│   │   ├── services/            # e-mail, login social, imagens (Cloudinary)
 │   │   └── utils/               # helpers (hash de token, etc.)
 │   └── tests/                   # testes automatizados (Jest)
 └── frontend/                    # SPA (React + TypeScript + Vite)
@@ -202,7 +202,7 @@ cp frontend/.env.example frontend/.env
 Preencha no mínimo `DATABASE_URL` e `JWT_SECRET` no backend. As demais
 variáveis são opcionais e degradam com elegância: sem e-mail, a recuperação
 de senha retorna erro de configuração; sem Google/Facebook, os botões
-sociais nem aparecem; sem S3, o upload de foto falha de forma controlada.
+sociais nem aparecem; sem Cloudinary, o upload de foto falha de forma controlada.
 
 ### 3. Prepare o banco e suba a API
 
@@ -243,8 +243,8 @@ npm run dev          # http://localhost:5173
 | `EMAIL_USER` / `EMAIL_PASS` | — | Gmail + senha de app para e-mails transacionais. |
 | `GOOGLE_CLIENT_ID` | — | Client ID OAuth; o backend valida a audiência do token. O client secret **não** é usado neste fluxo. |
 | `FACEBOOK_APP_ID` / `FACEBOOK_APP_SECRET` | — | App do Meta for Developers (Facebook Login). |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | Credenciais IAM com acesso ao bucket. |
-| `AWS_REGION` / `AWS_S3_BUCKET_NAME` | — | Região e bucket das fotos dos focos. |
+| `CLOUDINARY_CLOUD_NAME` | — | Nome da conta Cloudinary (fotos dos focos). |
+| `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | — | Credenciais da API do Cloudinary; o secret assina upload/exclusão no servidor. |
 
 ### Frontend (`frontend/.env`)
 
@@ -329,7 +329,7 @@ Base: `/api/v1` · Respostas sempre no formato
 - **Rate limiting** dedicado para login, cadastro, escrita, leitura e
   envio de e-mail; **Helmet** e **CORS restrito** à origem do frontend
   (localhost só fora de produção).
-- **Upload** com validação de tipo/tamanho; foto antiga só é apagada do S3
+- **Upload** com validação de tipo/tamanho; foto antiga só é apagada do Cloudinary
   depois que o banco confirma a atualização.
 - **Segredos fora do código**: tudo por variável de ambiente; `.env`
   ignorado pelo Git.
@@ -364,7 +364,7 @@ A infraestrutura é código: o [`render.yaml`](render.yaml) da raiz define o
 serviço `dengue-tracker-backend`, build, start
 (`node scripts/migrate.js && npm start`), health check em
 `/api/v1/status` e as variáveis não secretas. `JWT_SECRET` é gerado pelo
-Render; os segredos (`DATABASE_URL`, e-mail, OAuth, AWS) são preenchidos
+Render; os segredos (`DATABASE_URL`, e-mail, OAuth, Cloudinary) são preenchidos
 no painel e nunca passam pelo repositório.
 
 Para recriar o serviço do zero: **Render → New → Blueprint → conectar este
@@ -426,12 +426,13 @@ analisar → planejar → implementar em fatias pequenas → testar → revisar 
 
 - [ ] Publicar o app OAuth do Google (página de privacidade + branding)
       para liberar o login social além dos usuários de teste.
-- [ ] Configurar e-mail transacional, Facebook Login e AWS S3 em produção.
+- [x] Configurar e-mail transacional e Facebook Login em produção.
+- [ ] Configurar Cloudinary em produção (upload de foto sem cartão).
 - [ ] Migrations versionadas (substituir a migration idempotente única).
 - [ ] Restringir exposição de e-mails em `GET /users` e nas listagens de
       focos (privacidade/LGPD).
 - [ ] Revogação de JWT no logout (blacklist) e refresh token.
-- [ ] Migrar AWS SDK v2 → v3 e remover dependências sem uso.
+- [ ] Remover dependências sem uso.
 - [ ] CI no GitHub Actions (testes, lint e build a cada push).
 - [ ] Code-splitting do bundle do frontend.
 

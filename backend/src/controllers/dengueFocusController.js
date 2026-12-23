@@ -1,28 +1,10 @@
-const AWS = require('aws-sdk');
 const multer = require('multer');
-const { v4: uuidv4 } = require('uuid');
 const { Op } = require('sequelize');
 const { DengueFocus, User } = require('../models');
 const { RISK_LEVELS } = require('../models/DengueFocus');
-
-// ============================================================
-// S3
-// ============================================================
-
-const s3 = new AWS.S3({
-  accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  region: process.env.AWS_REGION,
-});
+const { uploadImage, deleteImage } = require('../services/imageStorageService');
 
 const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const MIME_TO_EXT = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-};
-
 // ============================================================
 // MULTER
 // ============================================================
@@ -43,60 +25,6 @@ const upload = multer({
     cb(null, true);
   },
 });
-
-// ============================================================
-// HELPERS S3
-// ============================================================
-
-const uploadImageToS3 = async (file, focusId) => {
-  const ext = MIME_TO_EXT[file.mimetype];
-  if (!ext) {
-    throw new Error('Tipo de imagem não permitido');
-  }
-  const requiredS3Config = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION', 'AWS_S3_BUCKET_NAME'];
-  const missingS3Config = requiredS3Config.filter((key) => !process.env[key]);
-  if (missingS3Config.length) {
-    throw new Error(`Configuração S3 incompleta: ${missingS3Config.join(', ')}`);
-  }
-
-  const fileName = `dengue-focuses/${focusId}/${uuidv4()}.${ext}`;
-
-  try {
-    const result = await s3
-      .upload({
-        Bucket: process.env.AWS_S3_BUCKET_NAME,
-        Key: fileName,
-        Body: file.buffer,
-        ContentType: file.mimetype,
-        CacheControl: 'public, max-age=31536000, immutable',
-      })
-      .promise();
-    return result.Location;
-  } catch (error) {
-    throw new Error(`Erro ao fazer upload da imagem: ${error.message}`);
-  }
-};
-
-const deleteImageFromS3 = async (imageUrl) => {
-  if (!imageUrl) return;
-
-  try {
-    const url = new URL(imageUrl);
-    const key = decodeURIComponent(url.pathname.replace(/^\//, ''));
-    if (!key) return;
-
-    await s3
-      .deleteObject({
-        Bucket: process.env.AWS_S3_BUCKET_NAME,
-        Key: key,
-      })
-      .promise();
-  } catch (error) {
-    // TODO(ops): considerar retry ou fila de dead-letter.
-    // TODO(ops): cron de limpeza de imagens órfãs (node-cron já instalado).
-    console.error('[deleteImageFromS3]', error);
-  }
-};
 
 // ============================================================
 // HELPERS DE RESPOSTA
@@ -136,10 +64,10 @@ exports.createDengueFocus = async (req, res) => {
 
     if (req.file) {
       try {
-        const imageUrl = await uploadImageToS3(req.file, dengueFocus.id);
+        const imageUrl = await uploadImage(req.file, dengueFocus.id);
         await dengueFocus.update({ photoUrl: imageUrl });
       } catch (uploadError) {
-        // Rollback manual: se o S3 falhou, remove o foco recém-criado.
+        // Rollback manual: se o upload falhou, remove o foco recém-criado.
         await dengueFocus.destroy();
         throw uploadError;
       }
@@ -259,21 +187,21 @@ exports.updateDengueFocus = async (req, res) => {
     let newImageUrl = null;
     if (req.file) {
       oldImageUrl = dengueFocus.photoUrl;
-      newImageUrl = await uploadImageToS3(req.file, dengueFocus.id);
+      newImageUrl = await uploadImage(req.file, dengueFocus.id);
       updateData.photoUrl = newImageUrl;
     }
 
     try {
       await dengueFocus.update(updateData);
     } catch (updateError) {
-      // Banco não gravou: a foto nova vira órfã, remove do S3.
-      if (newImageUrl) await deleteImageFromS3(newImageUrl);
+      // Banco não gravou: a foto nova vira órfã, remove do Cloudinary.
+      if (newImageUrl) await deleteImage(newImageUrl);
       throw updateError;
     }
 
     // Só apaga a foto antiga depois que o banco aponta pra nova.
     if (oldImageUrl && oldImageUrl !== newImageUrl) {
-      await deleteImageFromS3(oldImageUrl);
+      await deleteImage(oldImageUrl);
     }
 
     const updatedFocus = await DengueFocus.findByPk(dengueFocus.id, {
@@ -402,7 +330,7 @@ exports.deleteDengueFocus = async (req, res) => {
     }
 
     if (dengueFocus.photoUrl) {
-      await deleteImageFromS3(dengueFocus.photoUrl);
+      await deleteImage(dengueFocus.photoUrl);
     }
 
     await dengueFocus.destroy();
