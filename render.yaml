@@ -1,0 +1,47 @@
+# Blueprint do backend no Render.
+# Uso: Render Dashboard -> New -> Blueprint -> conectar este repositório.
+# O nome do serviço define a URL pública; ele precisa ser exatamente
+# "dengue-tracker-backend" para casar com o VITE_API_URL do frontend na Vercel.
+services:
+  - type: web
+    name: dengue-tracker-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/v1/status
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        value: https://dengue-tracker.vercel.app
+      - key: BACKEND_URL
+        value: https://dengue-tracker-backend.onrender.com
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: JWT_SECRET
+        generateValue: true
+      # Preencher no painel do Render (nunca commitar valores reais):
+      - key: DATABASE_URL
+        sync: false
+      - key: EMAIL_USER
+        sync: false
+      - key: EMAIL_PASS
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: FACEBOOK_APP_ID
+        sync: false
+      - key: FACEBOOK_APP_SECRET
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        sync: false
+      - key: AWS_S3_BUCKET_NAME
+        sync: false

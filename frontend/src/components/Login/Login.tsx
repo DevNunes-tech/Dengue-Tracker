@@ -640,25 +640,29 @@ const Login: React.FC = () => {
                 </div>
 
                 <div className="card-content">
-                  {!isRegisterMode && !isForgotPasswordMode && !isResetCodeMode && (
+                  {!isRegisterMode && !isForgotPasswordMode && !isResetCodeMode && (googleClientId || facebookAppId) && (
                     <>
                       <div className="social-login-actions">
-                        <button
-                          type="button"
-                          className="social-login-button google-login-button"
-                          onClick={handleGoogleLogin}
-                          disabled={isLoading || isSocialLoading}
-                        >
-                          {isSocialLoading ? "Conectando..." : "Entrar com Google"}
-                        </button>
-                        <button
-                          type="button"
-                          className="social-login-button facebook-login-button"
-                          onClick={handleFacebookLogin}
-                          disabled={isLoading || isSocialLoading}
-                        >
-                          {isSocialLoading ? "Conectando..." : "Entrar com Facebook"}
-                        </button>
+                        {googleClientId && (
+                          <button
+                            type="button"
+                            className="social-login-button google-login-button"
+                            onClick={handleGoogleLogin}
+                            disabled={isLoading || isSocialLoading}
+                          >
+                            {isSocialLoading ? "Conectando..." : "Entrar com Google"}
+                          </button>
+                        )}
+                        {facebookAppId && (
+                          <button
+                            type="button"
+                            className="social-login-button facebook-login-button"
+                            onClick={handleFacebookLogin}
+                            disabled={isLoading || isSocialLoading}
+                          >
+                            {isSocialLoading ? "Conectando..." : "Entrar com Facebook"}
+                          </button>
+                        )}
                       </div>
                       <div className="divider">
                         <span className="divider-text">Ou entre com email e senha</span>

@@ -145,5 +145,25 @@ Atualmente o projeto está configurado para:
 - **Frontend**: Hospedado no **Vercel** com integração contínua via GitHub.
 - **Backend**: Hospedado no **Render** como um Web Service conectado ao PostgreSQL.
 
+### Recriar o backend no Render
+
+Se `https://dengue-tracker-backend.onrender.com/api/v1/status` responder 404
+(`x-render-routing: no-server`), o serviço não existe mais no Render e o
+frontend fica sem API. Para recriar:
+
+1. Render Dashboard → **New → Blueprint** → conectar este repositório.
+   O `render.yaml` da raiz cria o serviço `dengue-tracker-backend`
+   (o nome precisa ser esse para a URL casar com o `VITE_API_URL` da Vercel).
+2. Preencher no painel as variáveis marcadas com `sync: false` no blueprint
+   (no mínimo `DATABASE_URL` do Neon; `JWT_SECRET` é gerado automaticamente).
+3. Com as tabelas ainda inexistentes no banco, rodar uma vez
+   `cd backend && npm run db:init` com o `backend/.env` apontando para o
+   banco de produção (em produção o servidor não roda `sync`).
+4. Conferir `GET /api/v1/status` retornando `{"status":"online",...}`.
+
+Na Vercel, o frontend precisa de `VITE_API_URL=https://dengue-tracker-backend.onrender.com`
+(e `VITE_GOOGLE_CLIENT_ID`/`VITE_FACEBOOK_APP_ID` para os botões sociais
+aparecerem); variável `VITE_*` só entra em novo deploy.
+
 ---
 <p align="center">Desenvolvido com foco na saúde pública e tecnologia social.</p>
