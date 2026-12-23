@@ -87,7 +87,13 @@ const Login: React.FC = () => {
 
   const { login: authLogin, isAuthenticated } = useAuth()
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
-  const facebookAppId = import.meta.env.VITE_FACEBOOK_APP_ID
+  // Login Facebook oculto por enquanto: o app do Meta segue em
+  // Development (publicar exige verificação de empresa). Para
+  // reativar, basta trocar para true após publicar o app.
+  const FACEBOOK_LOGIN_ENABLED = false
+  const facebookAppId = FACEBOOK_LOGIN_ENABLED
+    ? import.meta.env.VITE_FACEBOOK_APP_ID
+    : undefined
 
   const handleSocialToken = async (provider: "google" | "facebook", token: string) => {
     setIsSocialLoading(true)
