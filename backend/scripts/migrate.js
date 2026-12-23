@@ -45,6 +45,11 @@ const migrate = async () => {
   await addColumnIfMissing('Users', 'verification_token', 'VARCHAR(255)');
   await addColumnIfMissing('Users', 'verification_token_expires', 'TIMESTAMPTZ');
 
+  // Colunas do foco adicionadas depois da criação original da tabela.
+  await addColumnIfMissing('dengue_focus', 'neighborhood', 'VARCHAR(255)');
+  await addColumnIfMissing('dengue_focus', 'address', 'VARCHAR(255)');
+  await addColumnIfMissing('dengue_focus', 'photo_url', 'VARCHAR(255)');
+
   if (await tableExists('Users')) {
     await sequelize.query('ALTER TABLE "Users" ALTER COLUMN "password" DROP NOT NULL');
     await sequelize.query('ALTER TABLE "Users" ALTER COLUMN "cpf" DROP NOT NULL');
