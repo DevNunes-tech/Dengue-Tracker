@@ -9,7 +9,7 @@ services:
     plan: free
     rootDir: backend
     buildCommand: npm ci
-    startCommand: npm start
+    startCommand: node scripts/migrate.js && npm start
     healthCheckPath: /api/v1/status
     envVars:
       - key: NODE_ENV

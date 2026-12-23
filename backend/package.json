@@ -8,7 +8,8 @@
     "dev": "nodemon src/server.js",
     "db:init": "node scripts/initDb.js",
     "build": "npm --prefix ../frontend run build",
-    "test": "jest"
+    "test": "jest",
+    "db:migrate": "node scripts/migrate.js"
   },
   "license": "ISC",
   "type": "commonjs",
