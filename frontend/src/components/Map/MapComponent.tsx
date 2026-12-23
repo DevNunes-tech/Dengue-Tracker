@@ -1,5 +1,3 @@
-"use client"
-
 import { useEffect, useState } from "react"
 import { MapContainer, TileLayer, Circle, Marker, Popup, useMap, ZoomControl } from "react-leaflet"
 import L from "leaflet"
@@ -28,6 +26,21 @@ type DengueFoco = {
   foto?: string
   photoUrl?: string
   reportadoPor?: string
+}
+
+interface ApiDengueFocus {
+  id: number
+  latitude: string
+  longitude: string
+  riskLevel: DengueFoco["riskLevel"]
+  description: string
+  address?: string
+  status?: string
+  createdAt?: string
+  distance?: number
+  user?: { id: number; name: string }
+  foto?: string
+  photoUrl?: string
 }
 
 interface MapComponentProps {
@@ -143,7 +156,7 @@ const formatDate = (dateString: string) => {
       month: '2-digit',
       year: 'numeric'
     })
-  } catch (error) {
+  } catch {
     return "Data inválida"
   }
 }
@@ -192,13 +205,13 @@ export default function MapComponent({
       const data = await response.json()
 
       if (data.status === 'success') {
-        const transformedFocos = data.data.map((foco: any) => ({
+        const transformedFocos = (data.data as ApiDengueFocus[]).map((foco) => ({
           id: foco.id.toString(),
           latitude: parseFloat(foco.latitude),
           longitude: parseFloat(foco.longitude),
           riskLevel: foco.riskLevel,
           description: foco.description,
-          reportDate: formatDate(foco.createdAt),
+          reportDate: formatDate(foco.createdAt ?? ""),
           address: foco.address || `${foco.latitude}, ${foco.longitude}`,
           status: foco.status === 'monitorando' ? 'Em análise' :
             foco.status === 'resolvido' ? 'Resolvido' : foco.status,
@@ -218,7 +231,6 @@ export default function MapComponent({
           }
         }
 
-        console.log(`${transformedFocos.length} focos encontrados no raio de ${radiusKm}km`)
       } else {
         throw new Error(data.message || 'Erro ao buscar focos')
       }
@@ -262,12 +274,6 @@ export default function MapComponent({
           setIsLoadingLocation(false)
           setLocationError(null)
 
-          console.log("Localização obtida:", {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy: position.coords.accuracy,
-            timestamp: new Date(position.timestamp).toLocaleString()
-          })
 
           fetchNearbyFocos(position.coords.latitude, position.coords.longitude)
         },
@@ -345,15 +351,6 @@ export default function MapComponent({
     window.open(url, '_blank')
   }
 
-  useEffect(() => {
-    console.log('MapComponent - Estado dos focos:', {
-      apiFocos: apiFocos.length,
-      mapFocos: mapFocos.length,
-      newFocos: newFocos.length,
-      uniqueFocos: uniqueFocos.length,
-      filteredFocos: filteredFocos.length
-    })
-  }, [apiFocos.length, mapFocos.length, newFocos.length, uniqueFocos.length, filteredFocos.length])
 
   return (
     <div style={{ position: 'relative', height: '100%', width: '100%' }}>

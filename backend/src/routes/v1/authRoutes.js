@@ -7,8 +7,7 @@ const {
   validateResendVerification,
   validateForgotPassword,
   validateResetPassword,
-  // TODO: criar validateVerificationToken no validator.js
-  // validateVerificationToken,
+  validateVerificationToken,
 } = require('../../middlewares/validator');
 
 const router = express.Router();
@@ -62,9 +61,8 @@ router.post('/google', authLimiter, authController.googleAuth);
 router.post('/facebook', authLimiter, authController.facebookAuth);
 
 // Verificação de e-mail (link clicável → GET + redirect)
-// TODO(segurança): adicionar validateVerificationToken quando criarmos.
 // TODO(produto): reativar verificação (hoje o createUser seta verified: true).
-router.get('/verify-email/:token', authController.verifyEmail);
+router.get('/verify-email/:token', validateVerificationToken, authController.verifyEmail);
 
 // Reenvio de verificação (inútil enquanto verified: true no createUser)
 // TODO(produto): remover se não for reativar verificação.

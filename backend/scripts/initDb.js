@@ -1,7 +1,7 @@
 require('dotenv').config();
 
-const { sequelize } = require('../config/database');
-require('../models');
+const { sequelize } = require('../src/config/database');
+require('../src/models');
 
 const initializeDatabase = async () => {
   try {

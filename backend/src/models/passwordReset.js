@@ -3,7 +3,6 @@ const { sequelize } = require('../config/database');
 
 class PasswordReset extends Model {
   isValid() {
-    // Fix #4: defensivo contra expiresAt como string.
     return !this.used && new Date() < new Date(this.expiresAt);
   }
 }
@@ -37,7 +36,7 @@ PasswordReset.init({
   used: {
     type: DataTypes.BOOLEAN,
     defaultValue: false,
-    allowNull: false,      // Fix #2
+    allowNull: false,
   },
 }, {
   sequelize,
@@ -46,7 +45,6 @@ PasswordReset.init({
   timestamps: true,
   underscored: true,
   indexes: [
-    // Fix #3: acelera o findOne do authController.resetPassword.
     { fields: ['user_id', 'used'] },
     { fields: ['token'] },
   ],

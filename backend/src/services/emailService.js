@@ -21,6 +21,13 @@ const transporter = nodemailer.createTransport({
 // ============================================================
 
 const getEmailUser = () => process.env.EMAIL_USER;
+const getBackendUrl = () => process.env.BACKEND_URL || 'http://localhost:3000';
+
+const assertEmailConfigured = () => {
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    throw new Error('Serviço de e-mail não configurado (EMAIL_USER/EMAIL_PASS)');
+  }
+};
 const getFrontendUrl = () => process.env.FRONTEND_URL || 'http://localhost:5173';
 
 const escapeHtml = (str) =>
@@ -77,6 +84,7 @@ const baseTemplate = ({ title, name, bodyHtml }) => `
 // ============================================================
 const sendWelcomeEmail = async (email, name) => {
   try {
+    assertEmailConfigured();
     const html = baseTemplate({
       title: 'Bem-vindo ao Dengue Tracker',
       name,
@@ -114,6 +122,7 @@ const sendWelcomeEmail = async (email, name) => {
 // ============================================================
 const sendPasswordResetCode = async (email, name, resetCode) => {
   try {
+    assertEmailConfigured();
     const html = baseTemplate({
       title: 'Recuperação de Senha',
       name,
@@ -150,6 +159,7 @@ const sendPasswordResetCode = async (email, name, resetCode) => {
 // usuário escolhe a nova senha no formulário.
 const sendNewPasswordEmail = async (email, name, newPassword) => {
   try {
+    assertEmailConfigured();
     const html = baseTemplate({
       title: 'Nova Senha',
       name,
@@ -173,7 +183,7 @@ const sendNewPasswordEmail = async (email, name, newPassword) => {
       from: `"Equipe Dengue Tracker" <${getEmailUser()}>`,
       to: email,
       subject: '🔑 Sua Nova Senha - Dengue Tracker',
-      text: `Olá, ${name}! Sua senha foi redefinida. Acesse ${getFrontendUrl()}/login. Recomendamos alterar a senha após login.`,
+      text: `Olá, ${name}! Sua senha foi redefinida. Nova senha temporária: ${newPassword}. Acesse ${getFrontendUrl()}/login e altere a senha após o login.`,
       html,
     });
 
@@ -185,8 +195,47 @@ const sendNewPasswordEmail = async (email, name, newPassword) => {
   }
 };
 
+// ============================================================
+// VERIFICATION
+// ============================================================
+const sendVerificationEmail = async (email, name, verificationToken) => {
+  try {
+    assertEmailConfigured();
+    const verificationUrl = `${getBackendUrl()}/api/v1/auth/verify-email/${encodeURIComponent(verificationToken)}`;
+    const html = baseTemplate({
+      title: 'Verifique seu e-mail',
+      name,
+      bodyHtml: `
+        <p class="message">Confirme seu cadastro no Dengue Tracker clicando no botão abaixo. O link é válido por 24 horas.</p>
+        <div style="text-align:center; margin: 30px 0;">
+          <a href="${verificationUrl}"
+             style="display:inline-block; padding:10px 20px; background-color:#22c55e; color:#fff; text-decoration:none; border-radius:5px; font-weight:bold;">
+            Verificar E-mail
+          </a>
+        </div>
+        <p class="message">Se você não criou esta conta, ignore este e-mail.</p>
+      `,
+    });
+
+    const info = await transporter.sendMail({
+      from: `"Equipe Dengue Tracker" <${getEmailUser()}>`,
+      to: email,
+      subject: '✅ Verifique seu e-mail - Dengue Tracker',
+      text: `Olá, ${name}! Verifique seu e-mail acessando: ${verificationUrl} (válido por 24 horas).`,
+      html,
+    });
+
+    console.log(`[emailService] verification enviado (messageId=${info.messageId})`);
+    return true;
+  } catch (error) {
+    console.error('[emailService.sendVerificationEmail]', error);
+    throw new Error('Falha ao enviar email de verificação');
+  }
+};
+
 module.exports = {
   sendWelcomeEmail,
+  sendVerificationEmail,
   sendPasswordResetCode,
   sendNewPasswordEmail,
 };

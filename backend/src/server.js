@@ -6,8 +6,8 @@ const { connectDB, sequelize } = require('./config/database');
 // ============================================================
 // PORT
 // ============================================================
-const PORT = parseInt(process.env.PORT, 10) || 3000;
-if (Number.isNaN(PORT)) {
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+if (Number.isNaN(PORT) || PORT < 1 || PORT > 65535) {
   console.error('PORT inválido');
   process.exit(1);
 }
@@ -18,7 +18,7 @@ if (Number.isNaN(PORT)) {
 let server;
 let shuttingDown = false;
 
-const gracefulShutdown = async (signal) => {
+const gracefulShutdown = async (signal, exitCode = 0) => {
   if (shuttingDown) return;
   shuttingDown = true;
 
@@ -49,7 +49,7 @@ const gracefulShutdown = async (signal) => {
   }
 
   clearTimeout(forceTimeout);
-  process.exit(0);
+  process.exit(exitCode);
 };
 
 // ============================================================
@@ -60,13 +60,13 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 process.on('unhandledRejection', (reason) => {
   console.error('[unhandledRejection]', reason);
-  // TODO(ops): em prod, process.exit(1) — estado inconsistente.
+  // Estado pode estar inconsistente: encerra e deixa o orquestrador reiniciar.
+  gracefulShutdown('unhandledRejection', 1);
 });
 
 process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err);
-  // TODO(ops): em prod, process.exit(1) — estado inconsistente.
-  gracefulShutdown('uncaughtException');
+  gracefulShutdown('uncaughtException', 1);
 });
 
 // ============================================================
@@ -76,7 +76,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const startServer = async () => {
   try {
-    // TODO(ops): retry com backoff (Render pode demorar pra subir o DB).
+    // Retry com backoff: o banco pode demorar pra subir junto do deploy.
     const maxAttempts = 5;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {

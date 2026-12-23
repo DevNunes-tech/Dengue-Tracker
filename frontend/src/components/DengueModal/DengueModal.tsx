@@ -1,5 +1,3 @@
-"use client"
-
 import type React from "react"
 import { useState, useEffect, useRef } from "react"
 import { AlertTriangle, Calendar, MapPin, User, X, Edit2, Save, XCircle, Trash2 } from "lucide-react"
@@ -15,6 +13,7 @@ interface FocoDengueProps {
   description: string
   reportDate: string
   reportadoPor: string
+  ownerId?: number
   photoUrl?: string
 }
 
@@ -121,16 +120,6 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
     }
   }, [isOpen])
 
-  useEffect(() => {
-    if (localFoco && isOpen) {
-      console.log('Dados do foco no modal:', {
-        id: localFoco.id,
-        photoUrl: localFoco.photoUrl,
-        address: localFoco.address,
-        reportadoPor: localFoco.reportadoPor
-      })
-    }
-  }, [localFoco, isOpen])
 
   useEffect(() => {
     if (localFoco && isOpen) {
@@ -138,8 +127,7 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
         const userData = localStorage.getItem('userData')
         if (userData) {
           const user = JSON.parse(userData)
-          setIsOwner(user.name === localFoco.reportadoPor)
-          console.log(`Verificação de propriedade: ${user.name} === ${localFoco.reportadoPor} = ${user.name === localFoco.reportadoPor}`)
+          setIsOwner(localFoco.ownerId != null && String(user.id) === String(localFoco.ownerId))
         }
       } catch (error) {
         console.error('Erro ao verificar dados do usuário:', error)
@@ -185,7 +173,7 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
         hour: "2-digit",
         minute: "2-digit",
       })
-    } catch (error) {
+    } catch {
       return data
     }
   }
@@ -231,7 +219,6 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
     setUpdateError(null)
 
     try {
-      console.log(`Atualizando grau de risco do foco ${localFoco.id}: ${localFoco.riskLevel} -> ${tempRiskLevel}`)
 
       await updateFocoBackend(localFoco.id, { riskLevel: tempRiskLevel })
 
@@ -240,11 +227,9 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
 
       if (onUpdateFoco) {
         await onUpdateFoco(localFoco.id, { riskLevel: tempRiskLevel })
-        console.log(`Callback onUpdateFoco chamado para foco ${localFoco.id}`)
       }
 
       setEditingRisk(false)
-      console.log(`Grau de risco atualizado com sucesso: ${tempRiskLevel}`)
     } catch (error) {
       console.error('Erro ao atualizar grau de risco:', error)
       setUpdateError(error instanceof Error ? error.message : 'Erro ao atualizar grau de risco')
@@ -263,7 +248,6 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
     setUpdateError(null)
 
     try {
-      console.log(`Atualizando descrição do foco ${localFoco.id}`)
 
       await updateFocoBackend(localFoco.id, { description: tempDescription.trim() })
 
@@ -272,11 +256,9 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
 
       if (onUpdateFoco) {
         await onUpdateFoco(localFoco.id, { description: tempDescription.trim() })
-        console.log(`Callback onUpdateFoco chamado para foco ${localFoco.id}`)
       }
 
       setEditingDescription(false)
-      console.log('Descrição atualizada com sucesso')
     } catch (error) {
       console.error('Erro ao atualizar descrição:', error)
       setUpdateError(error instanceof Error ? error.message : 'Erro ao atualizar descrição')
@@ -302,16 +284,13 @@ export default function FocoDengueModal({ foco, isOpen, onClose, onUpdateFoco, o
     setDeleteError(null)
 
     try {
-      console.log(`Excluindo foco ${localFoco.id}`)
 
       await deleteFocoBackend(localFoco.id)
 
       if (onDeleteFoco) {
         await onDeleteFoco(localFoco.id)
-        console.log(`Callback onDeleteFoco chamado para foco ${localFoco.id}`)
       }
 
-      console.log('Foco excluído com sucesso')
       setShowDeleteConfirm(false)
       onClose()
     } catch (error) {

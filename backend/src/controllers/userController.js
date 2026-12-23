@@ -1,8 +1,9 @@
+const { Op } = require('sequelize');
 const { User } = require('../models');
 const { sendWelcomeEmail } = require('../services/emailService');
 
 const USER_PUBLIC_ATTRS = {
-  exclude: ['password', 'verificationToken', 'verificationTokenExpires'],
+  exclude: ['password', 'cpf', 'providerId', 'verificationToken', 'verificationTokenExpires'],
 };
 
 const isSelf = (req) => String(req.user.id) === String(req.params.id);
@@ -96,7 +97,6 @@ exports.createUser = async (req, res) => {
       return res.status(400).json({ status: 'error', message });
     }
 
-    // FIX #9: não expor error.message.
     return res.status(500).json({
       status: 'error',
       message: 'Erro interno do servidor',
@@ -201,7 +201,6 @@ exports.updateUser = async (req, res) => {
       updateData.email = normalizedEmail;
     }
 
-    // FIX #2: usar instância .update() (dispara hooks e evita returning bug).
     if (Object.keys(updateData).length > 0) {
       await user.update(updateData);
     }
@@ -235,7 +234,6 @@ exports.updateUser = async (req, res) => {
 
 exports.updatePassword = async (req, res) => {
   try {
-    // FIX #12: comparação string vs string.
     if (!isSelf(req)) {
       return res.status(403).json({
         status: 'error',
@@ -289,7 +287,6 @@ exports.updatePassword = async (req, res) => {
 
 exports.deleteUser = async (req, res) => {
   try {
-    // FIX #12: comparação string vs string.
     if (!isSelf(req)) {
       return res.status(403).json({
         status: 'error',
@@ -306,7 +303,6 @@ exports.deleteUser = async (req, res) => {
       });
     }
 
-    // FIX #8: 204 não tem body.
     return res.status(204).send();
   } catch (error) {
     console.error('[userController.deleteUser]', error);

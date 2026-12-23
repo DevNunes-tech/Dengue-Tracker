@@ -37,6 +37,7 @@ PasswordReset.belongsTo(User, {
 });
 
 module.exports = {
+  sequelize,
   User,
   DengueFocus,
   PasswordReset,

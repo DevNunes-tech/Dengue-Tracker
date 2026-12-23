@@ -248,25 +248,33 @@ exports.updateDengueFocus = async (req, res) => {
       });
     }
 
-    // FIX: whitelist. Antes, ...updateData passava status, photoUrl,
-    // riskLevel, resolvedAt, etc. direto pro model.
+    // Whitelist: só estes campos são atualizáveis por esta rota.
     const { description, latitude, longitude, address, neighborhood } = req.body;
     const updateData = { description, latitude, longitude, address, neighborhood };
     Object.keys(updateData).forEach(
       (k) => updateData[k] === undefined && delete updateData[k]
     );
 
+    let oldImageUrl = null;
+    let newImageUrl = null;
     if (req.file) {
-      const oldImageUrl = dengueFocus.photoUrl;
-      const newImageUrl = await uploadImageToS3(req.file, dengueFocus.id);
+      oldImageUrl = dengueFocus.photoUrl;
+      newImageUrl = await uploadImageToS3(req.file, dengueFocus.id);
       updateData.photoUrl = newImageUrl;
-      // Deleta a antiga DEPOIS de a nova subir com sucesso.
-      if (oldImageUrl) {
-        await deleteImageFromS3(oldImageUrl);
-      }
     }
 
-    await dengueFocus.update(updateData);
+    try {
+      await dengueFocus.update(updateData);
+    } catch (updateError) {
+      // Banco não gravou: a foto nova vira órfã, remove do S3.
+      if (newImageUrl) await deleteImageFromS3(newImageUrl);
+      throw updateError;
+    }
+
+    // Só apaga a foto antiga depois que o banco aponta pra nova.
+    if (oldImageUrl && oldImageUrl !== newImageUrl) {
+      await deleteImageFromS3(oldImageUrl);
+    }
 
     const updatedFocus = await DengueFocus.findByPk(dengueFocus.id, {
       include: [includeUser()],
@@ -399,7 +407,6 @@ exports.deleteDengueFocus = async (req, res) => {
 
     await dengueFocus.destroy();
 
-    // FIX: 204 No Content não tem body.
     return res.status(204).send();
   } catch (error) {
     console.error('[dengueFocusController.deleteDengueFocus]', error);
@@ -465,7 +472,7 @@ exports.getNearbyFocuses = async (req, res) => {
       });
     }
 
-    // FIX: bounding box em SQL evita carregar a tabela toda em memória.
+    // Bounding box em SQL evita carregar a tabela toda em memória.
     // TODO(db): trocar por PostGIS + ST_DWithin em produção (índice espacial).
     const latDelta = radiusKm / 111;
     const lngDelta = radiusKm / (111 * Math.cos((lat * Math.PI) / 180) || 1);
@@ -479,7 +486,6 @@ exports.getNearbyFocuses = async (req, res) => {
       order: [['createdAt', 'DESC']],
     });
 
-    // FIX: getDistance calculado uma vez por foco (antes era 2×).
     const focusesWithDistance = candidates
       .map((focus) => {
         const distance = focus.getDistance(lat, lng);
@@ -532,7 +538,7 @@ exports.getStatistics = async (req, res) => {
       DengueFocus.count({ where: { status: 'resolvido' } }),
     ]);
 
-    for (const level of [...RISK_LEVELS].reverse()) {
+    for (const level of RISK_LEVELS) {
       if (!processedStats[level]) {
         processedStats[level] = { total: 0, monitorando: 0, resolvido: 0 };
       }

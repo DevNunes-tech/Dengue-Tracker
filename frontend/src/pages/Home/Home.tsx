@@ -1,5 +1,3 @@
-"use client"
-
 import { useState } from "react"
 import Sidebar from "../../components/Sidebar/Sidebar"
 import MapComponent from "../../components/Map/MapComponent"
@@ -8,6 +6,7 @@ import FocoDengueModal from "../../components/DengueModal/DengueModal"
 import { Menu } from "lucide-react"
 import Button from "../../components/UI/Button/Button"
 import "./Home.css"
+import type { FocusSubmission } from "../../types/types"
 
 type FocoDengue = {
   id: string
@@ -18,6 +17,7 @@ type FocoDengue = {
   description: string
   reportDate: string
   reportadoPor: string
+  ownerId?: number
   foto?: string
   photoUrl?: string
 }
@@ -71,9 +71,9 @@ export default function Home() {
     setIsModalOpen(false)
   }
 
-  const handleModalSubmit = (newFoco: any) => {
+  const handleModalSubmit = (newFoco: FocusSubmission) => {
   const focoForMap: DengueFocoMap = {
-    id: newFoco.id || `temp-${Date.now()}`,
+    id: newFoco.id != null ? String(newFoco.id) : `temp-${Date.now()}`,
     latitude: newFoco.location.lat,
     longitude: newFoco.location.lng,
     riskLevel: newFoco.riskLevel,
@@ -105,6 +105,7 @@ export default function Home() {
       description: foco.description,
       reportDate: foco.reportDate || foco.createdAt || '',
       reportadoPor: foco.user?.name || foco.reportadoPor || 'Usuário não identificado',
+      ownerId: foco.user?.id,
       photoUrl: foco.photoUrl || foco.foto
     }
 
@@ -155,11 +156,9 @@ const handleDeleteFoco = async (focoId: string) => {
 
   const handleFocosLoaded = (focos: DengueFocoMap[]) => {
     setMapFocos(focos)
-    console.log(`${focos.length} focos carregados da API`)
   }
 
   const handleRefreshFocos = () => {
-    console.log("Forçando atualização dos focos...")
   }
 
   return (

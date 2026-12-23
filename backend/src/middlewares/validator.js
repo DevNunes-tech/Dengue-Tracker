@@ -1,4 +1,5 @@
-const { body, query, validationResult } = require('express-validator');
+const { body, param, query, validationResult } = require('express-validator');
+const { RISK_LEVELS } = require('../models/DengueFocus');
 const User = require('../models/User');
 
 // ============================================================
@@ -26,7 +27,7 @@ const validateBrazilianCoordinates = (lat, lng) => {
   );
 };
 
-// FIX #17: não vazar `value` (pode conter senha em texto plano).
+// Não devolve `value` do erro: pode conter senha em texto plano.
 const handleValidationErrors = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -121,16 +122,17 @@ const validatePasswordUpdate = [
 const validateResendVerification = [
   body('email')
     .notEmpty().withMessage('Email é obrigatório')
-    .isEmail().withMessage('Forneça um email válido'),
+    .isEmail().withMessage('Forneça um email válido')
+    .normalizeEmail(),
 
   handleValidationErrors,
 ];
 
 const validateForgotPassword = [
-  // FIX #11: adicionado notEmpty (antes, body vazio passava).
   body('email')
     .notEmpty().withMessage('Email é obrigatório')
-    .isEmail().withMessage('Por favor, forneça um email válido'),
+    .isEmail().withMessage('Por favor, forneça um email válido')
+    .normalizeEmail(),
 
   handleValidationErrors,
 ];
@@ -138,7 +140,8 @@ const validateForgotPassword = [
 const validateResetPassword = [
   body('email')
     .notEmpty().withMessage('Email é obrigatório')
-    .isEmail().withMessage('Por favor, forneça um email válido'),
+    .isEmail().withMessage('Por favor, forneça um email válido')
+    .normalizeEmail(),
 
   body('resetCode')
     .notEmpty().withMessage('Código de recuperação é obrigatório')
@@ -186,7 +189,7 @@ const validateDengueFocusCreation = [
 
   body('riskLevel')
     .notEmpty().withMessage('Nível de risco é obrigatório')
-    .isIn(['baixo_risco', 'medio_risco', 'alto_risco'])
+    .isIn(RISK_LEVELS)
     .withMessage('Nível de risco inválido'),
 
   handleValidationErrors,
@@ -211,12 +214,12 @@ const validateDengueFocusUpdate = [
 
   body('description')
     .optional()
-    .isLength({ min: 10, max: 1000 })
-    .withMessage('Descrição deve ter entre 10 e 1000 caracteres'),
+    .isLength({ min: 10, max: 500 })
+    .withMessage('Descrição deve ter entre 10 e 500 caracteres'),
 
   body('riskLevel')
     .optional()
-    .isIn(['baixo_risco', 'medio_risco', 'alto_risco'])
+    .isIn(RISK_LEVELS)
     .withMessage('Nível de risco inválido'),
 
   body('userId')
@@ -228,7 +231,7 @@ const validateDengueFocusUpdate = [
 const validateRiskLevelUpdate = [
   body('riskLevel')
     .notEmpty().withMessage('Nível de risco é obrigatório')
-    .isIn(['baixo_risco', 'medio_risco', 'alto_risco'])
+    .isIn(RISK_LEVELS)
     .withMessage('Nível de risco inválido'),
 
   handleValidationErrors,
@@ -238,7 +241,6 @@ const validateRiskLevelUpdate = [
 // NEARBY
 // ============================================================
 
-// FIX #1: usar `query` (não `body`) — controller lê req.query.
 const validateNearbySearch = [
   query('latitude')
     .notEmpty().withMessage('Latitude é obrigatória')
@@ -256,7 +258,22 @@ const validateNearbySearch = [
   handleValidationErrors,
 ];
 
+const validateVerificationToken = [
+  param('token')
+    .isHexadecimal().withMessage('Token de verificação inválido')
+    .isLength({ min: 64, max: 64 }).withMessage('Token de verificação inválido'),
+  (req, res, next) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+      return res.redirect(`${frontendUrl}/?verified=false`);
+    }
+    return next();
+  },
+];
+
 module.exports = {
+  validateVerificationToken,
   validateUserCreation,
   validateLogin,
   validateUserUpdate,

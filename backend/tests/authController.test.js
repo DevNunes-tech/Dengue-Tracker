@@ -3,7 +3,9 @@ process.env.JWT_SECRET ||= 'auth-controller-test-secret';
 jest.mock('../src/models', () => ({
   User: {
     findOne: jest.fn(),
+    scope: jest.fn(),
   },
+  sequelize: { transaction: jest.fn() },
   PasswordReset: {
     update: jest.fn(),
     findOne: jest.fn(),
@@ -58,7 +60,8 @@ describe('authController', () => {
 
   test('traditional login keeps its JWT and response contract', async () => {
     const user = createUser();
-    User.findOne.mockResolvedValue(user);
+    const findOne = jest.fn().mockResolvedValue(user);
+    User.scope.mockReturnValue({ findOne });
     const response = createResponse();
 
     await authController.login(
@@ -66,6 +69,12 @@ describe('authController', () => {
       response
     );
 
+    // Regressão: sem o scope withPassword o defaultScope exclui o hash
+    // e o login tradicional sempre falhava.
+    expect(User.scope).toHaveBeenCalledWith('withPassword');
+    expect(findOne).toHaveBeenCalledWith({
+      where: { email: 'test@example.com' },
+    });
     expect(response.status).toHaveBeenCalledWith(200);
     const payload = response.json.mock.calls[0][0];
     expect(jwt.verify(payload.token, process.env.JWT_SECRET).id).toBe(user.id);

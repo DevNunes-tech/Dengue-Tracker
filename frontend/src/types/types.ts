@@ -1,24 +1,42 @@
+export type RiskLevel = "alto_risco" | "medio_risco" | "baixo_risco"
+
 export interface LoginResponse {
   status: string
   message?: string
   token: string
   data: {
     user: {
-      id: string
+      id: number
       name: string
       email: string
-      cpf: string
       verified: boolean
-      verificationToken: string | null
-      verificationTokenExpires: string | null
       createdAt: string
       updatedAt: string
     }
   }
 }
 
+export interface FocusSubmission {
+  id?: number
+  address: string
+  description: string
+  riskLevel: RiskLevel
+  location: { lat: number; lng: number }
+  photo: File | null
+  timestamp: string
+  photoUrl?: string
+  reportadoPor?: string
+  apiResponse?: {
+    data?: {
+      id?: number
+      photoUrl?: string
+      user?: { id: number; name: string }
+    }
+  }
+}
+
 export interface User {
-  id: string
+  id: number
   name: string
   email: string
 }

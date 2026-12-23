@@ -31,3 +31,4 @@ tests/*
 *.njsproj
 *.sln
 *.sw?
+*.tsbuildinfo

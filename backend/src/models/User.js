@@ -2,6 +2,12 @@ const { DataTypes, Model } = require('sequelize');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { sequelize } = require('../config/database');
+const { hashToken } = require('../utils/hashToken');
+
+// Hash de um valor aleatório descartado: usado só para igualar o tempo de
+// resposta quando a conta não tem senha (login social), sem vazar existência.
+const DUMMY_PASSWORD_HASH =
+  '$2b$10$kgV8sfFRQbXMHhrfIrRR3O6IlGNPUHLF9UyV6sEKnF5KnniMVFz4q';
 
 const isValidCPF = (value) => {
   const cpf = String(value || '').replace(/\D/g, '');
@@ -22,6 +28,7 @@ class User extends Model {
 
   async matchPassword(enteredPassword) {
     if (!this.password) {
+      await bcrypt.compare(String(enteredPassword || ''), DUMMY_PASSWORD_HASH);
       return false;
     }
     return bcrypt.compare(enteredPassword, this.password);
@@ -29,7 +36,8 @@ class User extends Model {
 
   generateVerificationToken() {
     const token = crypto.randomBytes(32).toString('hex');
-    this.verificationToken = token;
+    // No banco fica só o hash; o token puro vai apenas no link do e-mail.
+    this.verificationToken = hashToken(token);
     this.verificationTokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
     return token;
   }
@@ -39,17 +47,24 @@ class User extends Model {
     if (!user) {
       return { success: false, message: 'Usuário não encontrado' };
     }
-    await user.destroy();
+    // Explícito (sem depender só do ON DELETE CASCADE do banco): focos e
+    // códigos de recuperação somem junto, na mesma transação.
+    await sequelize.transaction(async (transaction) => {
+      const { DengueFocus, PasswordReset } = sequelize.models;
+      await DengueFocus.destroy({ where: { userId }, transaction });
+      await PasswordReset.destroy({ where: { userId }, transaction });
+      await user.destroy({ transaction });
+    });
     return { success: true };
   }
 
-  // Fix #19: centralizar a omissão de campos sensíveis.
   toJSON() {
     const values = { ...this.get() };
     delete values.password;
     delete values.verificationToken;
     delete values.verificationTokenExpires;
     delete values.cpf;
+    delete values.providerId;
     return values;
   }
 }
@@ -125,7 +140,6 @@ User.init({
     withCPF: {
       attributes: { include: ['cpf'] },
     },
-    // Fix #2: scope que o userController.updatePassword espera.
     withPassword: {
       attributes: { include: ['password'] },
     },
@@ -151,3 +165,4 @@ User.init({
 });
 
 module.exports = User;
+

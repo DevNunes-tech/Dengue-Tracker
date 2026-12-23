@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
-const { User, PasswordReset } = require('../models');
+const { User, PasswordReset, sequelize } = require('../models');
+const { hashToken } = require('../utils/hashToken');
 const jwtConfig = require('../config/jwt');
 const {
   sendVerificationEmail,
@@ -67,7 +68,12 @@ exports.login = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ where: { email } });
+    const normalizedEmail = String(email).trim().toLowerCase();
+    // withPassword: o defaultScope exclui a senha; sem o scope o login
+    // tradicional nunca encontrava o hash e sempre falhava.
+    const user = await User.scope('withPassword').findOne({
+      where: { email: normalizedEmail },
+    });
 
     if (!user || !(await user.matchPassword(password))) {
       return res.status(401).json({
@@ -224,12 +230,9 @@ exports.verifyEmail = async (req, res) => {
       return res.redirect(`${FRONTEND_URL}/?verified=false`);
     }
 
-    // FIX CRÍTICO: agora compara o token da URL com o do banco.
-    // Antes, o token recebido era ignorado — qualquer token válido de
-    // qualquer usuário verificava a primeira conta encontrada.
     const user = await User.findOne({
       where: {
-        verificationToken: token,
+        verificationToken: hashToken(token),
         verificationTokenExpires: { [Op.gt]: new Date() },
       },
     });
@@ -265,10 +268,11 @@ exports.resendVerificationEmail = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ where: { email } });
+    const user = await User.findOne({
+      where: { email: String(email).trim().toLowerCase() },
+    });
 
-    // FIX: não revela se o e-mail existe ou não (anti-enumeração).
-    // Retorna a mesma mensagem para existente/não existente/não verificado.
+    // Anti-enumeração: mesma mensagem exista ou não a conta.
     if (!user || user.verified) {
       return res.status(200).json({
         status: 'success',
@@ -311,11 +315,11 @@ exports.forgotPassword = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ where: { email } });
+    const user = await User.findOne({
+      where: { email: String(email).trim().toLowerCase() },
+    });
 
-    // FIX: anti-enumeração — mesma resposta para existente/não existente.
-    // A conta precisa estar verificada para resetar senha; se não estiver,
-    // também devolvemos a mesma mensagem.
+    // Anti-enumeração: mesma resposta exista ou não a conta verificada.
     if (!user || !user.verified) {
       return res.status(200).json({
         status: 'success',
@@ -334,7 +338,7 @@ exports.forgotPassword = async (req, res) => {
 
     await PasswordReset.create({
       userId: user.id,
-      token: resetCode,
+      token: hashToken(resetCode),
       expiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 min
     });
 
@@ -369,7 +373,9 @@ exports.resetPassword = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ where: { email } });
+    const user = await User.findOne({
+      where: { email: String(email).trim().toLowerCase() },
+    });
     if (!user) {
       // Mantém genérico para não vazar existência de conta.
       return res.status(400).json({
@@ -381,7 +387,7 @@ exports.resetPassword = async (req, res) => {
     const passwordReset = await PasswordReset.findOne({
       where: {
         userId: user.id,
-        token: resetCode,
+        token: hashToken(resetCode),
         used: false,
         expiresAt: { [Op.gt]: new Date() },
       },
@@ -396,7 +402,6 @@ exports.resetPassword = async (req, res) => {
     }
 
     const newPassword = generateRandomPassword();
-    const { sequelize } = require('../config/database');
     const consumed = await sequelize.transaction(async (transaction) => {
       const lockedReset = await PasswordReset.findByPk(passwordReset.id, {
         transaction,

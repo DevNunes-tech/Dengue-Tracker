@@ -1,27 +1,42 @@
-"use client"
-
 import type React from "react"
 import { useState, useEffect, useRef } from "react"
 import { MapPin, Search, Camera, Upload, AlertTriangle, X, Loader2, CheckCircle, XCircle } from "lucide-react"
 import { API_URL } from "../../config/api"
+import type { FocusSubmission, RiskLevel } from "../../types/types"
 import "./DengueFocusModal.css"
 
 interface DengueFocusModalProps {
   isOpen: boolean
   onClose: () => void
-  onSubmit: (focusData: any) => void
+  onSubmit: (focusData: FocusSubmission) => void
+}
+
+interface LeafletClickEvent {
+  latlng: { lat: number; lng: number }
 }
 
 interface LeafletMap {
-  setView: (latlng: [number, number], zoom: number) => void
-  on: (event: string, callback: (e: any) => void) => void
+  setView: (latlng: [number, number], zoom: number) => LeafletMap
+  on: (event: string, callback: (e: LeafletClickEvent) => void) => void
   remove: () => void
 }
 
 interface LeafletMarker {
   setLatLng: (latlng: [number, number]) => void
+  addTo: (map: LeafletMap) => LeafletMarker
   remove: () => void
 }
+
+interface LeafletGlobal {
+  map: (element: HTMLElement) => LeafletMap
+  tileLayer: (
+    url: string,
+    options: { attribution: string },
+  ) => { addTo: (map: LeafletMap) => void }
+  marker: (latlng: [number, number]) => LeafletMarker
+}
+
+type WindowWithLeaflet = Window & { L?: LeafletGlobal }
 
 const LeafletMap: React.FC<{
   address: string
@@ -87,7 +102,7 @@ const LeafletMap: React.FC<{
         document.head.appendChild(link)
       }
 
-      if (!(window as any).L) {
+      if (!(window as unknown as WindowWithLeaflet).L) {
         await new Promise((resolve) => {
           const script = document.createElement("script")
           script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -96,7 +111,8 @@ const LeafletMap: React.FC<{
         })
       }
 
-      const L = (window as any).L
+      const L = (window as unknown as WindowWithLeaflet).L
+      if (!L || !mapRef.current) return
 
       const map = L.map(mapRef.current).setView([-23.5505, -46.6333], 13)
 
@@ -104,7 +120,7 @@ const LeafletMap: React.FC<{
         attribution: "© OpenStreetMap contributors",
       }).addTo(map)
 
-      map.on("click", async (e: any) => {
+      map.on("click", async (e) => {
         const { lat, lng } = e.latlng
         const address = await reverseGeocode(lat, lng)
         onLocationSelect(lat, lng, address)
@@ -125,7 +141,7 @@ const LeafletMap: React.FC<{
   useEffect(() => {
     if (!mapInstanceRef.current || !selectedLocation) return
 
-    const L = (window as any).L
+    const L = (window as unknown as WindowWithLeaflet).L
     if (!L) return
 
     if (markerRef.current) {
@@ -264,7 +280,7 @@ const DengueFocusModal: React.FC<DengueFocusModalProps> = ({ isOpen, onClose, on
     }
   }
 
-  const submitToAPI = async (focusData: any) => {
+  const submitToAPI = async (focusData: FocusSubmission) => {
     const token = localStorage.getItem('authToken')
 
     if (!token) {
@@ -332,10 +348,10 @@ const DengueFocusModal: React.FC<DengueFocusModalProps> = ({ isOpen, onClose, on
     setIsSubmitting(true)
     setSubmitStatus('idle')
 
-    const focusData = {
+    const focusData: FocusSubmission = {
       address,
       description,
-      riskLevel,
+      riskLevel: riskLevel as RiskLevel,
       location: selectedLocation,
       photo: selectedFile,
       timestamp: new Date().toISOString(),
@@ -343,7 +359,6 @@ const DengueFocusModal: React.FC<DengueFocusModalProps> = ({ isOpen, onClose, on
 
     try {
       const result = await submitToAPI(focusData)
-      console.log("Foco registrado com sucesso:", result)
 
       setSubmitStatus('success')
 

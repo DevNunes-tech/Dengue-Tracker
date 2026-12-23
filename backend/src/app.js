@@ -19,8 +19,9 @@ app.use(helmet());
 // ============================================================
 const allowedOrigins = [
   process.env.FRONTEND_URL,
-  'http://localhost:5173',
-  'http://localhost:3000',
+  ...(process.env.NODE_ENV === 'production'
+    ? []
+    : ['http://localhost:5173', 'http://localhost:3000']),
 ].filter(Boolean);
 
 app.use(

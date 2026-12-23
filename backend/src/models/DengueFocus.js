@@ -21,6 +21,9 @@ class DengueFocus extends Model {
   }
 
   async updateRiskLevel(newRiskLevel) {
+    if (!RISK_LEVELS.includes(newRiskLevel)) {
+      throw new Error('Nível de risco inválido');
+    }
     this.riskLevel = newRiskLevel;
     return await this.save();
   }

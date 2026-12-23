@@ -24,7 +24,7 @@ const connectDB = async () => {
     console.log('PostgreSQL conectado com sucesso!');
   } catch (error) {
     console.error('Erro ao conectar ao PostgreSQL:', error.message);
-    process.exit(1);
+    throw error;
   }
 };
 

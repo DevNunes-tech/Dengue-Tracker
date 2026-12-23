@@ -310,7 +310,7 @@ const Login: React.FC = () => {
     setSuccess("")
   }
 
-  const toggleMode = async (e: React.MouseEvent, mode: 'login' | 'register' | 'forgot-password') => {
+  const toggleMode = async (e: { preventDefault: () => void }, mode: 'login' | 'register' | 'forgot-password') => {
     e.preventDefault()
 
     setIsTransitioning(true)
@@ -436,7 +436,7 @@ const Login: React.FC = () => {
       if (response.ok) {
         setSuccess("Nova senha enviada para seu email!")
         setTimeout(() => {
-          toggleMode({ preventDefault: () => { } } as React.MouseEvent, 'login')
+          toggleMode({ preventDefault: () => { } }, 'login')
           setTimeout(() => setSuccess(""), 100)
         }, 2000)
       } else {
@@ -488,7 +488,7 @@ const Login: React.FC = () => {
           setSuccess("Cadastro realizado com sucesso! Você pode fazer login agora.")
           clearForm()
           setTimeout(() => {
-            toggleMode(e as any, 'login')
+            toggleMode(e, 'login')
             setSuccess("")
           }, 2000)
         } else {
@@ -508,7 +508,12 @@ const Login: React.FC = () => {
         })
 
         // Tentar obter o JSON, mas lidar com o caso de não ser JSON
-        let data: any
+        let data: {
+          status?: string
+          message?: string
+          token: string
+          data: { user: { id: number; name: string; email: string } }
+        }
         const contentType = response.headers.get("content-type")
         if (contentType && contentType.includes("application/json")) {
           data = await response.json()
@@ -523,17 +528,16 @@ const Login: React.FC = () => {
           authLogin(data.token, data.data.user)
           setEmail("")
           setPassword("")
-          console.log("Login realizado com sucesso:", data.data.user)
         } else {
           // Se o servidor retornou um erro estruturado
           setError(data.message || "Credenciais inválidas. Tente novamente.")
         }
       }
-    } catch (err: any) {
+    } catch (err) {
       console.error("Erro detalhado na requisição:", err)
 
       // Se for um erro que nós mesmos lançamos acima
-      if (err.message && (err.message.includes("Servidor retornou erro") || err.message.includes("incorretos"))) {
+      if (err instanceof Error && (err.message.includes("Servidor retornou erro") || err.message.includes("incorretos"))) {
         setError(err.message)
       } else {
         setError("Erro de conexão. Verifique se o servidor está online e sua internet funciona.")

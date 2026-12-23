@@ -25,7 +25,6 @@ const validateUserId = (req, res, next) => {
 const registerLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1h
   max: 5,                   // 5 cadastros/h por IP
-  keyGenerator: (req) => req.ip,
   standardHeaders: true,
   legacyHeaders: false,
   message: {

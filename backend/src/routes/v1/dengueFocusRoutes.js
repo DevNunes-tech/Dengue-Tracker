@@ -46,8 +46,6 @@ const readLimiter = rateLimit({
 // ============================================================
 // ROTAS DE ESCRITA
 // ============================================================
-// FIX: require unificado (dengueFocusController + authController).
-
 router.post(
   '/',
   writeLimiter,

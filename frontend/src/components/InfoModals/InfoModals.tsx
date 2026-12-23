@@ -1,5 +1,3 @@
-"use client"
-
 import React from "react"
 import { X, Thermometer, ShieldCheck, AlertCircle, Droplets, Bug, Home, Heart } from "lucide-react"
 import "./InfoModals.css"
